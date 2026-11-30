@@ -1,3 +1,4 @@
+pub mod caret;
 pub mod languages;
 pub mod proposals;
 pub mod raster;

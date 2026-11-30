@@ -1,7 +1,6 @@
 # LangCaret
 
-LangCaret gives each of your Windows keyboard layouts its own text caret, so the
-blinking stick itself tells you whether you are typing English or Spanish.
+LangCaret gives each of your Windows keyboard layouts its own text caret, so the blinking stick itself tells you whether you are typing English or Spanish.
 
 It is a single native Win32 program written in Rust. The whole UI is drawn with GDI.
 

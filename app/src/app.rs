@@ -197,8 +197,8 @@ impl AppCtx {
         true
     }
 
-    /// Hands the Windows cursors back. The watcher leaves them alone until the
-    /// language changes or a style is edited again.
+    /// Hands the caret width and indicator settings back. The watcher leaves
+    /// them alone until the language changes or a style is edited again.
     pub fn restore_defaults(&self) {
         if let Err(error) = engine::restore_defaults() {
             self.set_error(Some(error));

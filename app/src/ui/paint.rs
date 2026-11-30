@@ -182,7 +182,7 @@ unsafe fn draw(hdc: HDC, client: &RECT, hover: Hit, focus: Option<Hit>) {
     };
     text(
         hdc,
-        "Restore Windows cursor",
+        "Restore Windows caret",
         layout.restore,
         fonts.body,
         theme::ACCENT,

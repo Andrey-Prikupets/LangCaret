@@ -697,7 +697,7 @@ unsafe fn tray_menu(hwnd: HWND) {
     let _ = AppendMenuW(menu, MF_STRING, CMD_SHOW, w!("Show LangCaret"));
     let _ = AppendMenuW(menu, MF_STRING, CMD_RESCAN, w!("Rescan languages"));
     let _ = AppendMenuW(menu, MF_SEPARATOR, 0, PCWSTR::null());
-    let _ = AppendMenuW(menu, MF_STRING, CMD_RESTORE, w!("Restore Windows cursor"));
+    let _ = AppendMenuW(menu, MF_STRING, CMD_RESTORE, w!("Restore Windows caret"));
     let _ = AppendMenuW(menu, MF_SEPARATOR, 0, PCWSTR::null());
     let _ = AppendMenuW(menu, MF_STRING, CMD_QUIT, w!("Quit"));
 
