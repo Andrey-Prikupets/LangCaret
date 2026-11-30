@@ -1,0 +1,12 @@
+[workspace]
+resolver = "2"
+members = ["core", "app"]
+# The retired Tauri shell is not part of this workspace.
+exclude = ["src-tauri"]
+
+[profile.release]
+codegen-units = 1
+lto = true
+opt-level = "s"
+panic = "abort"
+strip = true
