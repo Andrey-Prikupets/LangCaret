@@ -13,7 +13,7 @@ jobs:
       - run: cargo test -p langcaret-core --lib
       - run: cargo build --release
       - run: |
-          Compress-Archive -Path README.md -DestinationPath langcaret-docs.zip
+          Compress-Archive -Path README.md,README.ru.md,README.es.md -DestinationPath langcaret-docs.zip
           gh release create "${{ github.ref_name }}" `
             target/release/LangCaret.exe langcaret-docs.zip `
             --title "LangCaret ${{ github.ref_name }}" --generate-notes
