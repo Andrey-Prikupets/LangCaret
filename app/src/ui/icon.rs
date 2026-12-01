@@ -2,7 +2,7 @@ use std::ffi::c_void;
 use std::mem::size_of;
 use std::ptr;
 
-use langcaret_core::{render, style::Caps, CursorStyle, Raster};
+use langcaret_core::{render, CursorStyle, HaloRadius, Raster};
 use windows::Win32::Foundation::{BOOL, HANDLE};
 use windows::Win32::Graphics::Gdi::{
     CreateBitmap, CreateDIBSection, DeleteObject, GetDC, ReleaseDC, BITMAPINFO, BITMAPINFOHEADER,
@@ -10,10 +10,9 @@ use windows::Win32::Graphics::Gdi::{
 };
 use windows::Win32::UI::WindowsAndMessaging::{CreateIconIndirect, HICON, ICONINFO};
 
-/// Accent blue reads on both the light and the dark taskbar, and the caps keep
-/// the tray image from looking like a stray dash.
+/// Accent blue halo reads on both the light and the dark taskbar.
 pub unsafe fn app_icon() -> HICON {
-    let style = CursorStyle::new(5, "#2F6FED", Caps::Both);
+    let style = CursorStyle::new(HaloRadius::Large, "#2F6FED");
     icon_from(&render(&style)).unwrap_or_default()
 }
 
