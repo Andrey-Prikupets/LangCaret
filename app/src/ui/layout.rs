@@ -7,6 +7,7 @@ use super::theme::{self, contains, rect, scale, Fonts};
 pub enum Hit {
     None,
     Row(usize),
+    Enable(usize),
     Radius(usize),
     Colour(usize),
     Start,
@@ -15,6 +16,7 @@ pub enum Hit {
 pub struct RowView {
     pub index: usize,
     pub card: RECT,
+    pub enable_box: RECT,
     pub code: RECT,
     pub name: RECT,
     pub sub: RECT,
@@ -37,6 +39,7 @@ pub struct Metrics {
     pub name_height: i32,
     pub sub_height: i32,
     pub start_label_width: i32,
+    pub copyright_width: i32,
     pub min_client_width: i32,
     pub min_client_height: i32,
     pub preferred_client_width: i32,
@@ -51,6 +54,7 @@ pub struct Layout {
     pub rule: RECT,
     pub start_box: RECT,
     pub start_label: RECT,
+    pub copyright: RECT,
 }
 
 const PAD: i32 = 20;
@@ -74,7 +78,7 @@ pub fn measure(
     let button_gap = scale(BUTTON_GAP, factor);
     let list_top = scale(HEADER, factor);
 
-    let (name_h, sub_h, mono_h, code_width, max_text_w, start_label_width) =
+    let (name_h, sub_h, mono_h, code_width, max_text_w, start_label_width, copyright_width) =
         if let Some(fonts) = fonts {
             unsafe {
                 let (_, name_h) = theme::measure_text("Ag", fonts.strong);
@@ -106,6 +110,9 @@ pub fn measure(
                 };
                 let start_label_width =
                     theme::measure_text("Start with Windows", fonts.body).0 + scale(8, factor);
+                let copyright_width =
+                    theme::measure_text("by Andrey Prikupets, 2027", fonts.small).0
+                        + scale(8, factor);
                 (
                     name_h.max(scale(18, factor)),
                     sub_h.max(scale(14, factor)),
@@ -113,6 +120,7 @@ pub fn measure(
                     code_width,
                     max_text_w,
                     start_label_width,
+                    copyright_width,
                 )
             }
         } else {
@@ -123,6 +131,7 @@ pub fn measure(
                 scale(46, factor),
                 scale(160, factor),
                 scale(140, factor),
+                scale(150, factor),
             )
         };
 
@@ -139,7 +148,8 @@ pub fn measure(
     let footer_height = (name_h + scale(34, factor)).max(scale(FOOTER, factor));
     let error_height = (sub_h + scale(16, factor)).max(scale(ERROR, factor));
 
-    let row_chrome_w = scale(16, factor)
+    let check_block_w = scale(14, factor) + scale(16, factor) + scale(10, factor);
+    let row_chrome_w = check_block_w
         + code_width
         + scale(10, factor)
         + scale(12, factor)
@@ -147,7 +157,13 @@ pub fn measure(
         + scale(12, factor)
         + (button * 2 + button_gap)
         + scale(14, factor);
-    let footer_min_w = pad + scale(16, factor) + scale(9, factor) + start_label_width + pad;
+    let footer_min_w = pad
+        + scale(16, factor)
+        + scale(9, factor)
+        + start_label_width
+        + scale(16, factor)
+        + copyright_width
+        + pad;
 
     let preferred_client_width = (pad * 2 + row_chrome_w + max_text_w).max(footer_min_w);
     let rows_h = if profiles.is_empty() {
@@ -171,6 +187,7 @@ pub fn measure(
         name_height: name_h,
         sub_height: sub_h,
         start_label_width,
+        copyright_width,
         min_client_width: (pad * 2 + row_chrome_w + scale(110, factor)).max(footer_min_w),
         min_client_height: list_top + row_height + scale(8, factor) + footer_height,
         preferred_client_width,
@@ -247,9 +264,15 @@ pub fn compute(
             size,
         );
 
-        let text_left = card.left + scale(16, factor);
+        let check_size = scale(16, factor);
+        let enable_box = rect(
+            card.left + scale(14, factor),
+            middle - check_size / 2,
+            check_size,
+            check_size,
+        );
         let code = rect(
-            text_left,
+            enable_box.right + scale(10, factor),
             middle - metrics.code_height / 2,
             metrics.code_width,
             metrics.code_height,
@@ -271,6 +294,7 @@ pub fn compute(
         rows.push(RowView {
             index,
             card,
+            enable_box,
             code,
             name,
             sub,
@@ -289,6 +313,12 @@ pub fn compute(
         right: start_box.right + scale(9, factor) + metrics.start_label_width,
         bottom: client.bottom - scale(6, factor),
     };
+    let copyright = RECT {
+        left: client.right - pad - metrics.copyright_width,
+        top: footer_top + scale(6, factor),
+        right: client.right - pad,
+        bottom: client.bottom - scale(6, factor),
+    };
 
     Layout {
         metrics,
@@ -303,12 +333,14 @@ pub fn compute(
         },
         start_box,
         start_label,
+        copyright,
     }
 }
 
 pub fn tab_order(layout: &Layout) -> Vec<Hit> {
     let mut order = Vec::new();
     for row in &layout.rows {
+        order.push(Hit::Enable(row.index));
         order.push(Hit::Radius(row.index));
         order.push(Hit::Colour(row.index));
     }
@@ -324,6 +356,9 @@ pub fn hit(layout: &Layout, x: i32, y: i32) -> Hit {
         return Hit::None;
     }
     for row in &layout.rows {
+        if contains(&row.enable_box, x, y) {
+            return Hit::Enable(row.index);
+        }
         if contains(&row.radius, x, y) {
             return Hit::Radius(row.index);
         }
@@ -339,6 +374,7 @@ pub fn hit(layout: &Layout, x: i32, y: i32) -> Hit {
 
 pub fn anchor(layout: &Layout, hit: Hit) -> Option<RECT> {
     match hit {
+        Hit::Enable(index) => layout.rows.get(index).map(|row| row.enable_box),
         Hit::Radius(index) => layout.rows.get(index).map(|row| row.radius),
         Hit::Colour(index) => layout.rows.get(index).map(|row| row.colour),
         _ => None,

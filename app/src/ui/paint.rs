@@ -1,10 +1,11 @@
-use langcaret_core::{render, LanguageProfile};
+use langcaret_core::{render, HaloRadius, LanguageProfile};
 use windows::Win32::Foundation::{HWND, POINT, RECT};
 use windows::Win32::Graphics::Gdi::{
-    BeginPaint, BitBlt, CreateCompatibleBitmap, CreateCompatibleDC, CreatePen, DeleteDC,
-    DeleteObject, EndPaint, IntersectClipRect, InvalidateRect, LineTo, MoveToEx, RestoreDC, SaveDC,
-    SelectObject, DT_CENTER, DT_END_ELLIPSIS, DT_LEFT, DT_NOPREFIX, DT_SINGLELINE, DT_VCENTER, HDC,
-    HGDIOBJ, PAINTSTRUCT, SRCCOPY,
+    BeginPaint, BitBlt, CreateCompatibleBitmap, CreateCompatibleDC, CreatePen, CreateSolidBrush,
+    DeleteDC, DeleteObject, Ellipse, EndPaint, GetStockObject, IntersectClipRect, InvalidateRect,
+    LineTo, MoveToEx, RestoreDC, SaveDC, SelectObject, DT_END_ELLIPSIS, DT_LEFT, DT_NOPREFIX,
+    DT_RIGHT, DT_SINGLELINE, DT_VCENTER, HDC, HGDIOBJ, NULL_BRUSH, PAINTSTRUCT, PS_DOT, PS_SOLID,
+    SRCCOPY,
 };
 use windows::Win32::UI::WindowsAndMessaging::GetClientRect;
 
@@ -159,6 +160,14 @@ unsafe fn draw(hdc: HDC, client: &RECT, hover: Hit, focus: Option<Hit>) {
         palette.body,
         DT_LEFT | DT_SINGLELINE | DT_VCENTER | DT_NOPREFIX,
     );
+    text(
+        hdc,
+        "by Andrey Prikupets, 2027",
+        layout.copyright,
+        fonts.small,
+        palette.muted,
+        DT_RIGHT | DT_SINGLELINE | DT_VCENTER | DT_NOPREFIX,
+    );
 
     if focus == Some(Hit::Start) {
         let area = RECT {
@@ -189,6 +198,33 @@ unsafe fn draw_row(
         palette.border
     };
     card(hdc, &row.card, scale(10, factor), palette.card, edge);
+
+    let enable_fill = if profile.enabled {
+        palette.accent
+    } else if hover == Hit::Enable(row.index) {
+        palette.hover
+    } else {
+        palette.card
+    };
+    card(
+        hdc,
+        &row.enable_box,
+        scale(4, factor),
+        enable_fill,
+        palette.border_strong,
+    );
+    if profile.enabled {
+        check_mark(hdc, &row.enable_box, palette, factor);
+    }
+    if focus == Some(Hit::Enable(row.index)) {
+        theme::outline(
+            hdc,
+            &inset(&row.enable_box, -scale(3, factor)),
+            scale(6, factor),
+            palette.accent,
+            2,
+        );
+    }
 
     text(
         hdc,
@@ -267,13 +303,13 @@ unsafe fn draw_row(
         );
     }
 
-    text(
+    draw_radius_icon(
         hdc,
-        profile.style.radius.short_label(),
-        row.radius,
-        fonts.strong,
-        palette.body,
-        DT_CENTER | DT_SINGLELINE | DT_VCENTER | DT_NOPREFIX,
+        &row.radius,
+        profile.style.radius,
+        theme::color_of(&profile.style),
+        palette,
+        factor,
     );
 
     let swatch = centre_square(&row.colour, scale(16, factor));
@@ -284,6 +320,42 @@ unsafe fn draw_row(
         theme::color_of(&profile.style),
         palette.border_strong,
     );
+}
+
+unsafe fn draw_radius_icon(
+    hdc: HDC,
+    area: &RECT,
+    radius: HaloRadius,
+    colour: windows::Win32::Foundation::COLORREF,
+    palette: &Palette,
+    factor: f32,
+) {
+    let cx = (area.left + area.right) / 2;
+    let cy = (area.top + area.bottom) / 2;
+    let max_r = ((area.right - area.left).min(area.bottom - area.top) / 2 - scale(5, factor)).max(5);
+
+    // Outer dashed circle representing the maximum (Large) halo boundary.
+    let pen = CreatePen(PS_DOT, 1, palette.muted);
+    let old_pen = SelectObject(hdc, HGDIOBJ(pen.0));
+    let old_brush = SelectObject(hdc, GetStockObject(NULL_BRUSH));
+    let _ = Ellipse(hdc, cx - max_r, cy - max_r, cx + max_r, cy + max_r);
+    SelectObject(hdc, old_brush);
+    SelectObject(hdc, old_pen);
+    let _ = DeleteObject(HGDIOBJ(pen.0));
+
+    // Inner filled circle scaled to the selected HaloRadius relative to Large.
+    let inner_r = ((max_r as f32) * (radius.px() as f32 / HaloRadius::Large.px() as f32))
+        .round()
+        .max(2.0) as i32;
+    let fill_brush = CreateSolidBrush(colour);
+    let inner_pen = CreatePen(PS_SOLID, 1, colour);
+    let old_brush = SelectObject(hdc, HGDIOBJ(fill_brush.0));
+    let old_pen = SelectObject(hdc, HGDIOBJ(inner_pen.0));
+    let _ = Ellipse(hdc, cx - inner_r, cy - inner_r, cx + inner_r, cy + inner_r);
+    SelectObject(hdc, old_pen);
+    SelectObject(hdc, old_brush);
+    let _ = DeleteObject(HGDIOBJ(inner_pen.0));
+    let _ = DeleteObject(HGDIOBJ(fill_brush.0));
 }
 
 unsafe fn slot(

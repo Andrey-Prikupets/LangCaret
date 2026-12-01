@@ -21,13 +21,13 @@ LangCaret is a native Windows desktop utility written in Rust that shows a visua
 - **Source of Enabled Layouts:** Reads `HKCU\Keyboard Layout\Preload` (ordered numerically by value name `1`, `2`, …).
 - **Initial Sync:** On startup (`AppCtx::start`), detects enabled layouts and reconciles them with saved profiles in `settings.json`:
   - Existing profiles retain their saved `style` (`radius` and `color`), while `native_name`, `english_name`, and `layout_id` are updated.
-  - Newly detected layouts are assigned an automatic colour proposal (`propose_for(index)`) with `Medium` halo radius.
+  - Newly detected layouts are assigned an automatic colour proposal (`propose_for(index)`) with `Medium` halo radius and `enabled: false` (unchecked by default).
   - Layouts no longer present in `Preload` are removed from `profiles`.
 - **Automatic Rescan:**
   - While the GUI window is visible and not minimized (`IsWindowVisible && !IsIconic`), the background watcher rescans `HKCU\Keyboard Layout\Preload` every 10 poll ticks (`1000 ms`) via `AppCtx::sync_if_changed`.
   - When the window is hidden in the system tray or minimized, automatic layout-list rescanning is paused.
   - Opening or restoring the window from the tray immediately triggers a rescan and UI refresh.
-  - Manual rescan remains available via `F5` and the tray context menu (**Rescan languages**).
+  - Manual rescan remains available via `F5`.
 - **Disk Optimization:** `settings.json` is written only when the profile list or active tag actually changes.
 
 ### 3.2 Active Language Tracking & Visual Indicator Overlay
@@ -59,29 +59,30 @@ LangCaret is a native Windows desktop utility written in Rust that shows a visua
 ### 4.2 Language List
 - Scrollable via mouse wheel (`WM_MOUSEWHEEL`) and keyboard (`Up` / `Down` arrows).
 - Each language card contains:
+  - **Enable Checkbox:** Positioned before the language code; unchecked by default (`enabled: false`), with an `"Enable"` hover tooltip. Checking it enables the caret halo and title-bar pill indicator for that language.
   - **Language Code:** Uppercase tag (e.g., `EN-US`) in monospace font, vertically centered.
   - **Language Name:** `native_name`, vertically centered and vertically aligned with the language code. Active layout is rendered in bold (`fonts.strong`) with a star indicator. If `english_name` differs from `native_name`, `english_name` is rendered below in small muted text.
   - **Halo Preview (`specimen`):** Preview box rendering the soft-edged halo in the language's configured colour and radius.
-  - **Two Interactive Controls:**
-    1. **Halo Radius (`S` / `M` / `L`):** Opens a 3-column popup picker (`Small`, `Medium`, `Large`).
+  - **Two Action Buttons:**
+    1. **Halo Radius:** Draws an outer dashed circle representing the maximum (`Large`) boundary scaled to the row height, with an inner filled circle scaled to the selected radius (`Small`, `Medium`, or `Large` — touching the dashed boundary for `Large`). Shows a `"Small"` / `"Medium"` / `"Large"` hover tooltip and opens a 3-column popup picker on click.
     2. **Colour:** Opens the native Windows `ChooseColorW` dialog (`CC_FULLOPEN | CC_RGBINIT`).
 
 ### 4.3 Footer
 - **Start with Windows:** Checkbox toggling `HKCU\Software\Microsoft\Windows\CurrentVersion\Run\LangCaret` (`"<exe_path>" --minimized`).
+- **Copyright:** Displays `by Andrey Prikupets, 2027` right-aligned in the footer.
 
 ### 4.4 Keyboard Navigation
-- `Tab`: Cycles focus through each row's Radius and Colour buttons, then **Start with Windows**.
+- `Tab`: Cycles focus through each row's Enable, Radius, and Colour controls, then **Start with Windows**.
 - `Up` / `Down`: Moves row focus and scrolls the focused row into view.
 - `Enter` / `Space`: Activates the focused control.
 - `F5`: Manually rescans keyboard layouts.
 - `Escape`: Clears focus (or closes an open popup picker).
 
 ### 4.5 System Tray
-- Registers a notification icon (`Shell_NotifyIconW`) on startup and re-registers on `TaskbarCreated` if Explorer restarts.
+- Registers an orange halo notification icon (`#F97316`, `Shell_NotifyIconW`) on startup and re-registers on `TaskbarCreated` if Explorer restarts.
 - **Left-click / Double-click:** Restores and focuses the main window, refreshes theme, and rescans layouts.
 - **Right-click Menu:**
   - `Show LangCaret`
-  - `Rescan languages`
   - `Quit` (removes tray icon and destroys the window)
 
 ---
@@ -92,3 +93,7 @@ LangCaret is a native Windows desktop utility written in Rust that shows a visua
 - **Derived Colours:** Computes `accent_soft` by blending `accent` with `card`, and `check` (light or dark foreground) from `accent` luminance.
 - **Native Title Bar:** Sets `DWMWA_USE_IMMERSIVE_DARK_MODE` (attribute `20`, fallback `19`) via `dwmapi.dll` so the title bar matches the active Light/Dark mode.
 - **Live Updates:** Handles `WM_SETTINGCHANGE` to re-read the Windows palette, rebuild fonts (`TextScaleFactor`), resize the window, update the title bar attribute, and repaint immediately.
+
+---
+
+by Andrey Prikupets, 2027

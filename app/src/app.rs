@@ -127,6 +127,13 @@ impl AppCtx {
         Ok(())
     }
 
+    pub fn set_enabled(&self, tag: &str, enabled: bool) -> Result<(), String> {
+        let mut settings = self.settings();
+        settings.set_enabled(tag, enabled)?;
+        save(&self.config_dir, &settings).map_err(|error| error.to_string())?;
+        Ok(())
+    }
+
     pub fn set_autostart(&self, enabled: bool) -> Result<(), String> {
         crate::autostart::set(enabled)?;
         self.settings().autostart = enabled;

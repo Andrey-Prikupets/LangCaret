@@ -4,6 +4,7 @@ pub mod overlay;
 mod paint;
 mod popup;
 mod theme;
+mod tooltip;
 
 use std::ffi::c_void;
 use std::mem::size_of;
@@ -37,15 +38,15 @@ use windows::Win32::UI::WindowsAndMessaging::RegisterWindowMessageW;
 use windows::Win32::UI::WindowsAndMessaging::{
     AdjustWindowRectEx, AppendMenuW, CreatePopupMenu, CreateWindowExW, DefWindowProcW, DestroyMenu,
     DestroyWindow, DispatchMessageW, GetClientRect, GetCursorPos, GetMessageW, GetSystemMetrics,
-    IsIconic, IsWindowVisible, LoadCursorW, MessageBoxW, PostMessageW, PostQuitMessage,
-    RegisterClassW, SendMessageW, SetCursor, SetForegroundWindow, SetWindowPos, ShowWindow,
-    TrackPopupMenu, TranslateMessage, CS_HREDRAW, CS_VREDRAW, HICON, HMENU, HTCLIENT, ICON_BIG,
-    ICON_SMALL, IDC_ARROW, IDC_HAND, MB_ICONERROR, MB_ICONINFORMATION, MB_OK, MF_SEPARATOR, MF_STRING, MINMAXINFO, MSG,
-    SM_CXSCREEN, SM_CYSCREEN, SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOZORDER, SW_HIDE, SW_RESTORE,
-    SW_SHOW, TPM_RIGHTBUTTON, WINDOW_EX_STYLE, WM_APP, WM_CLOSE, WM_COMMAND, WM_CREATE, WM_DESTROY,
-    WM_DPICHANGED, WM_ERASEBKGND, WM_GETMINMAXINFO, WM_KEYDOWN, WM_LBUTTONDOWN, WM_MOUSEMOVE,
-    WM_MOUSEWHEEL, WM_NULL, WM_PAINT, WM_SETCURSOR, WM_SETICON, WM_SETTINGCHANGE, WM_SIZE,
-    WNDCLASSW, WS_OVERLAPPEDWINDOW,
+    IsIconic, IsWindowVisible, KillTimer, LoadCursorW, MessageBoxW, PostMessageW, PostQuitMessage,
+    RegisterClassW, SendMessageW, SetCursor, SetForegroundWindow, SetTimer, SetWindowPos,
+    ShowWindow, TrackPopupMenu, TranslateMessage, CS_HREDRAW, CS_VREDRAW, HICON, HMENU, HTCLIENT,
+    ICON_BIG, ICON_SMALL, IDC_ARROW, IDC_HAND, MB_ICONERROR, MB_ICONINFORMATION, MB_OK,
+    MF_SEPARATOR, MF_STRING, MINMAXINFO, MSG, SM_CXSCREEN, SM_CYSCREEN, SWP_NOACTIVATE, SWP_NOMOVE,
+    SWP_NOZORDER, SW_HIDE, SW_RESTORE, SW_SHOW, TPM_RIGHTBUTTON, WINDOW_EX_STYLE, WM_APP, WM_CLOSE,
+    WM_COMMAND, WM_CREATE, WM_DESTROY, WM_DPICHANGED, WM_ERASEBKGND, WM_GETMINMAXINFO, WM_KEYDOWN,
+    WM_LBUTTONDOWN, WM_MOUSEMOVE, WM_MOUSEWHEEL, WM_NULL, WM_PAINT, WM_SETCURSOR, WM_SETICON,
+    WM_SETTINGCHANGE, WM_SIZE, WM_TIMER, WNDCLASSW, WS_OVERLAPPEDWINDOW,
 };
 
 /// Not exported by the 0.58 bindings; WM_MOUSELEAVE is the documented 0x02A3.
@@ -58,9 +59,9 @@ const WM_APP_REFRESH: u32 = WM_APP + 1;
 const WM_APP_TRAY: u32 = WM_APP + 2;
 const WM_APP_OVERLAY: u32 = WM_APP + 3;
 const TRAY_ID: u32 = 1;
+const TOOLTIP_TIMER: usize = 1;
 const CMD_SHOW: usize = 1;
-const CMD_RESCAN: usize = 2;
-const CMD_QUIT: usize = 3;
+const CMD_QUIT: usize = 2;
 
 struct UiState {
     hover: Hit,
@@ -197,6 +198,8 @@ pub fn run() {
         popup::register(instance);
         overlay::register(instance);
         overlay::create(instance);
+        tooltip::register(instance);
+        tooltip::create(instance);
 
         let factor = GetDpiForSystem() as f32 / 96.0;
         let mut frame = RECT {
@@ -418,11 +421,21 @@ unsafe extern "system" fn wndproc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) 
         WM_MOUSEMOVE => {
             let (x, y) = point(lp);
             let hit = hit_at(hwnd, x, y);
-            {
+            let changed = {
                 let mut state = state();
                 if state.hover != hit {
                     state.hover = hit;
                     paint::invalidate(hwnd);
+                    true
+                } else {
+                    false
+                }
+            };
+            if changed {
+                tooltip::hide();
+                let _ = KillTimer(hwnd, TOOLTIP_TIMER);
+                if matches!(hit, Hit::Enable(_) | Hit::Radius(_)) {
+                    let _ = SetTimer(hwnd, TOOLTIP_TIMER, 350, None);
                 }
             }
             let mut track = TRACKMOUSEEVENT {
@@ -435,6 +448,8 @@ unsafe extern "system" fn wndproc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) 
             LRESULT(0)
         }
         WM_MOUSELEAVE => {
+            let _ = KillTimer(hwnd, TOOLTIP_TIMER);
+            tooltip::hide();
             let mut state = state();
             if state.hover != Hit::None {
                 state.hover = Hit::None;
@@ -442,7 +457,27 @@ unsafe extern "system" fn wndproc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) 
             }
             LRESULT(0)
         }
+        WM_TIMER => {
+            if wp.0 == TOOLTIP_TIMER {
+                let _ = KillTimer(hwnd, TOOLTIP_TIMER);
+                let hover = state().hover;
+                if let Some(anchor) = anchor_of(hwnd, hover) {
+                    match hover {
+                        Hit::Enable(_) => tooltip::show(anchor, "Enable"),
+                        Hit::Radius(index) => {
+                            if let Some(profile) = app::ctx().profiles().get(index) {
+                                tooltip::show(anchor, profile.style.radius.label());
+                            }
+                        }
+                        _ => {}
+                    }
+                }
+            }
+            LRESULT(0)
+        }
         WM_LBUTTONDOWN => {
+            let _ = KillTimer(hwnd, TOOLTIP_TIMER);
+            tooltip::hide();
             let (x, y) = point(lp);
             let hit = hit_at(hwnd, x, y);
             let _ = SetFocus(hwnd);
@@ -503,6 +538,8 @@ unsafe extern "system" fn wndproc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) 
             LRESULT(0)
         }
         WM_CLOSE => {
+            let _ = KillTimer(hwnd, TOOLTIP_TIMER);
+            tooltip::hide();
             let _ = ShowWindow(hwnd, SW_HIDE);
             LRESULT(0)
         }
@@ -625,16 +662,32 @@ unsafe fn remove_tray(hwnd: HWND) {
 }
 
 fn is_button(hit: Hit) -> bool {
-    matches!(hit, Hit::Radius(_) | Hit::Colour(_) | Hit::Start)
+    matches!(
+        hit,
+        Hit::Enable(_) | Hit::Radius(_) | Hit::Colour(_) | Hit::Start
+    )
 }
 
 unsafe fn activate(hwnd: HWND, hit: Hit) {
     match hit {
+        Hit::Enable(index) => toggle_enable(hwnd, index),
         Hit::Radius(index) => open_radius(hwnd, index),
         Hit::Colour(index) => open_colour(hwnd, index),
         Hit::Start => toggle_autostart(hwnd),
         Hit::Row(_) | Hit::None => {}
     }
+}
+
+unsafe fn toggle_enable(hwnd: HWND, index: usize) {
+    let ctx = app::ctx();
+    let Some(profile) = ctx.profiles().get(index).cloned() else {
+        return;
+    };
+    match ctx.set_enabled(&profile.tag, !profile.enabled) {
+        Ok(()) => ctx.set_error(None),
+        Err(error) => ctx.set_error(Some(error)),
+    }
+    paint::invalidate(hwnd);
 }
 
 unsafe fn rescan(hwnd: HWND) {
@@ -782,7 +835,9 @@ unsafe fn on_key(hwnd: HWND, key: VIRTUAL_KEY) {
 
 fn current_row(hit: Option<Hit>) -> Option<usize> {
     match hit? {
-        Hit::Row(index) | Hit::Radius(index) | Hit::Colour(index) => Some(index),
+        Hit::Row(index) | Hit::Enable(index) | Hit::Radius(index) | Hit::Colour(index) => {
+            Some(index)
+        }
         _ => None,
     }
 }
@@ -834,7 +889,6 @@ unsafe fn tray_menu(hwnd: HWND) {
         return;
     };
     let _ = AppendMenuW(menu, MF_STRING, CMD_SHOW, w!("Show LangCaret"));
-    let _ = AppendMenuW(menu, MF_STRING, CMD_RESCAN, w!("Rescan languages"));
     let _ = AppendMenuW(menu, MF_SEPARATOR, 0, PCWSTR::null());
     let _ = AppendMenuW(menu, MF_STRING, CMD_QUIT, w!("Quit"));
 
@@ -858,10 +912,6 @@ unsafe fn show_window(hwnd: HWND) {
 unsafe fn on_command(hwnd: HWND, command: u16) {
     match command as usize {
         CMD_SHOW => show_window(hwnd),
-        CMD_RESCAN => {
-            rescan(hwnd);
-            paint::invalidate(hwnd);
-        }
         CMD_QUIT => quit(hwnd),
         _ => {}
     }

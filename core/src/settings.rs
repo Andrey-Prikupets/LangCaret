@@ -82,7 +82,7 @@ impl AppSettings {
                         layout_id: language.layout_id.clone(),
                         style: proposal.clone(),
                         suggested: proposal,
-                        enabled: true,
+                        enabled: false,
                     };
                     report.added += 1;
                     next.push(profile);
@@ -274,7 +274,9 @@ mod tests {
     fn style_lookup_skips_disabled_profiles() {
         let mut settings = AppSettings::default();
         settings.sync(&detected(&["00000409", "00000c0a"]));
-        settings.set_enabled("es-ES", false).unwrap();
+        assert!(settings.style_for("en-US").is_none());
+        assert!(settings.style_for("es-ES").is_none());
+        settings.set_enabled("en-US", true).unwrap();
         assert!(settings.style_for("es-ES").is_none());
         assert!(settings.style_for("en-US").is_some());
     }

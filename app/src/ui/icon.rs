@@ -10,9 +10,9 @@ use windows::Win32::Graphics::Gdi::{
 };
 use windows::Win32::UI::WindowsAndMessaging::{CreateIconIndirect, HICON, ICONINFO};
 
-/// Accent blue halo reads on both the light and the dark taskbar.
+/// Orange halo reads clearly on both the light and the dark taskbar.
 pub unsafe fn app_icon() -> HICON {
-    let style = CursorStyle::new(HaloRadius::Large, "#2F6FED");
+    let style = CursorStyle::new(HaloRadius::Large, "#F97316");
     icon_from(&render(&style)).unwrap_or_default()
 }
 

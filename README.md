@@ -10,9 +10,9 @@ It is a single native Win32 program written in Rust. The entire UI is drawn with
 - Draws a click-through, non-activating layered overlay (`UpdateLayeredWindow`):
   - **Around the text caret** (via `GetGUIThreadInfo` for Win32 controls and Windows UI Automation `TextPattern` for Chrome, Edge, UWP, etc.): a soft radial-gradient circle with dissolving edges in the active language's colour.
   - **Title-bar pill fallback**: when caret coordinates are unavailable (e.g., non-text windows or canvas editors), displays a compact rounded pill at the top-center of the active window with the language's colour dot and code.
-- Lists your enabled Windows keyboard layouts (`HKCU\Keyboard Layout\Preload`), automatically rescanning while the window is open (and on reopen, `F5`, or from the tray menu).
-- Each language row shows a live halo preview and two controls:
-  - **Radius**: `Small` (`S`), `Medium` (`M`), or `Large` (`L`)
+- Lists your enabled Windows keyboard layouts (`HKCU\Keyboard Layout\Preload`), automatically rescanning while the window is open (and on reopen or `F5`).
+- Each language row shows an **Enable** checkbox before the language code (unchecked by default), a live halo preview, and two controls:
+  - **Radius**: dashed max-boundary + scaled halo icon (`Small`, `Medium`, or `Large`)
   - **Colour**: standard Windows colour picker (`ChooseColorW`)
 - Dynamically sizes the window to fit all enabled languages and respects Windows DPI + **Text size** (`TextScaleFactor`), Light/Dark mode (`AppsUseLightTheme`), and accent colour (`DWM\AccentColor`).
 
@@ -39,10 +39,10 @@ Pass `--minimized` to start hidden in the system tray (used by the autostart ent
 core/   Pure Rust, unit-tested (no Win32 dependencies):
           layout detection, settings persistence, caret rasterizer, style proposals
 app/    Native Win32 application:
-          engine/       SystemParametersInfoW (SPI_SETCARETWIDTH), CursorIndicator registry, GetKeyboardLayout
-          ui/           Win32 window, layout, GDI painting, Windows theme/accent palette, popup picker, tray & icon
-          app.rs        Shared state, settings sync, and active caret tracking
-          watcher.rs    250 ms layout poll and active-window layout rescan
+          engine/       GetGUIThreadInfo, UI Automation (TextPattern), DWMWA_EXTENDED_FRAME_BOUNDS, GetKeyboardLayout
+          ui/           Win32 window, layout, GDI painting, layered caret halo & title pill overlay, tooltips, tray & orange icon
+          app.rs        Shared state, settings sync, and active language tracking
+          watcher.rs    100 ms layout & caret poll and active-window layout rescan
           autostart.rs  HKCU Run registry entry management
 ```
 
@@ -57,3 +57,7 @@ The `langcaret-core` crate contains unit tests for layout parsing, style clampin
 ```powershell
 cargo clippy --target x86_64-pc-windows-gnu -- -D warnings
 ```
+
+---
+
+by Andrey Prikupets, 2027
