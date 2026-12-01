@@ -61,7 +61,10 @@ unsafe fn draw(hdc: HDC, client: &RECT, hover: Hit, focus: Option<Hit>) {
     let profiles = ctx.profiles();
     let active = ctx.active_tag();
     let error = ctx.error();
-    let autostart = ctx.settings().autostart;
+    let (autostart, title_pill) = {
+        let settings = ctx.settings();
+        (settings.autostart, settings.title_pill)
+    };
 
     let guard = ui::fonts();
     let Some(fonts) = guard.as_ref() else {
@@ -81,6 +84,15 @@ unsafe fn draw(hdc: HDC, client: &RECT, hover: Hit, focus: Option<Hit>) {
 
     let palette = theme::current();
     fill(hdc, client, palette.bg);
+
+    text(
+        hdc,
+        "© by Andrey Prikupets, 2027",
+        layout.copyright,
+        fonts.small,
+        palette.muted,
+        DT_CENTER | DT_SINGLELINE | DT_VCENTER | DT_NOPREFIX,
+    );
 
     draw_info_icon(
         hdc,
@@ -170,13 +182,30 @@ unsafe fn draw(hdc: HDC, client: &RECT, hover: Hit, focus: Option<Hit>) {
         palette.body,
         DT_LEFT | DT_SINGLELINE | DT_VCENTER | DT_NOPREFIX,
     );
+    let pill_colour = if title_pill {
+        palette.accent
+    } else if hover == Hit::TitlePill {
+        palette.hover
+    } else {
+        palette.card
+    };
+    card(
+        hdc,
+        &layout.pill_box,
+        scale(4, factor),
+        pill_colour,
+        palette.border_strong,
+    );
+    if title_pill {
+        check_mark(hdc, &layout.pill_box, &palette, factor);
+    }
     text(
         hdc,
-        "by Andrey Prikupets, 2027",
-        layout.copyright,
-        fonts.small,
-        palette.muted,
-        DT_RIGHT | DT_SINGLELINE | DT_VCENTER | DT_NOPREFIX,
+        "Use window title pill",
+        layout.pill_label,
+        fonts.body,
+        palette.body,
+        DT_LEFT | DT_SINGLELINE | DT_VCENTER | DT_NOPREFIX,
     );
 
     if focus == Some(Hit::Start) {
@@ -185,6 +214,15 @@ unsafe fn draw(hdc: HDC, client: &RECT, hover: Hit, focus: Option<Hit>) {
             top: layout.start_box.top - scale(5, factor),
             right: layout.start_label.right + scale(2, factor),
             bottom: layout.start_box.bottom + scale(5, factor),
+        };
+        theme::outline(hdc, &area, scale(6, factor), palette.accent, 2);
+    }
+    if focus == Some(Hit::TitlePill) {
+        let area = RECT {
+            left: layout.pill_box.left - scale(5, factor),
+            top: layout.pill_box.top - scale(5, factor),
+            right: layout.pill_label.right + scale(2, factor),
+            bottom: layout.pill_box.bottom + scale(5, factor),
         };
         theme::outline(hdc, &area, scale(6, factor), palette.accent, 2);
     }

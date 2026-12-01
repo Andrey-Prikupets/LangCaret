@@ -35,7 +35,7 @@ LangCaret is a native Windows desktop utility written in Rust that shows a visua
 - **Foreground Layout Detection:** Reads the focused control (`GetGUIThreadInfo(0)` `hwndFocus`, falling back to `GetForegroundWindow`) and its active keyboard layout (`GetKeyboardLayout`), extracting the low 16-bit language ID.
 - **Click-Through Overlay (`overlay.rs`):** Uses a non-activating, click-through, topmost layered window (`WS_EX_LAYERED | WS_EX_TRANSPARENT | WS_EX_TOPMOST | WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE`) rendered via `UpdateLayeredWindow`:
   1. **Caret Halo Mode (Primary):** Locates the caret via Win32 `GetGUIThreadInfo` (`hwndCaret` + `rcCaret`), or via Windows UI Automation (`IUIAutomation` → `TextPattern2::GetCaretRange` / `TextPattern::GetSelection`) for modern/Chromium controls that report a narrow caret bounding box (`width <= 8 px`, `height <= 200 px`). Renders a soft, translucent radial-gradient circle with dissolving edges in the active language's colour and configured radius (`Small`: 14 px, `Medium`: 22 px, `Large`: 32 px, DPI-scaled).
-  2. **Title-Bar Pill Mode (Fallback):** When caret coordinates are unavailable or a control returns a full-box/wide bounding rect (e.g., Chrome's address bar), renders a compact rounded pill at the top-center of the active window's extended frame bounds (`DWMWA_EXTENDED_FRAME_BOUNDS`) showing a coloured dot and the uppercase language tag (e.g., `EN-US`), styled in the current Windows Light/Dark theme.
+  2. **Title-Bar Pill Mode (Optional Fallback):** When enabled via **Use window title pill** (unchecked by default) and caret coordinates are unavailable or a control returns a full-box/wide bounding rect, renders a compact rounded pill at the top-center of the active window's extended frame bounds (`DWMWA_EXTENDED_FRAME_BOUNDS`) showing a coloured dot and the uppercase language tag (e.g., `EN-US`), styled in the current Windows Light/Dark theme. When unchecked, no indicator is shown for controls without caret coordinates.
   3. **Auto-Hide & OS Boundaries:** Hides automatically when there is no foreground window, the foreground window is LangCaret itself, minimized, or fullscreen. Note: Windows system shell flyouts (such as the Windows Search Bar / Start Menu) render in a protected higher Z-order band that non-`uiAccess` desktop overlays cannot draw above.
 
 ### 3.3 Single Instance
@@ -53,7 +53,7 @@ LangCaret is a native Windows desktop utility written in Rust that shows a visua
   - Computes `row_height`, `button`, `specimen`, `footer_height`, and the minimum client width and height needed to fit all enabled languages without clipping, clamped to the current monitor's work area (`GetMonitorInfoW`).
   - Automatically resizes on startup (centered), when the language count changes, and on `WM_SETTINGCHANGE` / `WM_DPICHANGED`.
 - **Minimum Track Size (`WM_GETMINMAXINFO`):** Dynamically set from `min_client_width` and `min_client_height` so manual resizing cannot clip controls.
-- **Header:** No in-window title/subtitle or rescan button; the native title bar displays `LangCaret`. A circular **`i`** compatibility button sits in the top-right corner (`"Compatibility"` hover tooltip) and opens a concise disclaimer explaining that apps without caret coordinates fall back to the title-bar pill, while protected system overlays (such as the Windows Search bar) show neither.
+- **Header:** Centered `© © by Andrey Prikupets, 2027` copyright notice and a circular **`i`** compatibility button in the top-right corner (`"Compatibility note"` hover tooltip) that opens a concise disclaimer explaining that apps without caret coordinates can use the optional title-bar pill, while protected system overlays (such as the Windows Search bar) show neither.
 - **Window Close Behavior:** Clicking the window close button (`WM_CLOSE`) hides the window to the system tray (`SW_HIDE`) rather than exiting.
 
 ### 4.2 Language List
@@ -69,10 +69,10 @@ LangCaret is a native Windows desktop utility written in Rust that shows a visua
 
 ### 4.3 Footer
 - **Start with Windows:** Checkbox toggling `HKCU\Software\Microsoft\Windows\CurrentVersion\Run\LangCaret` (`"<exe_path>" --minimized`).
-- **Copyright:** Displays `by Andrey Prikupets, 2027` right-aligned in the footer.
+- **Use window title pill:** Checkbox (unchecked by default; tooltip `"Use window title pill if caret halo is not supported"`) enabling the title-bar pill fallback when caret coordinates are unavailable.
 
 ### 4.4 Keyboard Navigation
-- `Tab`: Cycles focus through each row's Enable, Radius, and Colour controls, then **Start with Windows**.
+- `Tab`: Cycles focus through the compatibility `i` button, each row's Enable, Radius, and Colour controls, **Start with Windows**, and **Use window title pill**.
 - `Up` / `Down`: Moves row focus and scrolls the focused row into view.
 - `Enter` / `Space`: Activates the focused control.
 - `F5`: Manually rescans keyboard layouts.
@@ -96,4 +96,4 @@ LangCaret is a native Windows desktop utility written in Rust that shows a visua
 
 ---
 
-by Andrey Prikupets, 2027
+© by Andrey Prikupets, 2027

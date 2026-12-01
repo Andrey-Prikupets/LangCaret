@@ -141,6 +141,13 @@ impl AppCtx {
         Ok(())
     }
 
+    pub fn set_title_pill(&self, enabled: bool) -> Result<(), String> {
+        let mut settings = self.settings();
+        settings.title_pill = enabled;
+        save(&self.config_dir, &settings).map_err(|error| error.to_string())?;
+        Ok(())
+    }
+
     /// Reads the layout of the focused control/window and returns `(moved, active_profile)`.
     pub fn refresh_active(&self) -> (bool, Option<(String, CursorStyle)>) {
         let Some(tag) = engine::active_language() else {

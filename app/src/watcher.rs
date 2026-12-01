@@ -39,7 +39,8 @@ pub fn spawn(ctx: Arc<AppCtx>, window: Arc<AtomicIsize>) {
                 None => (None, None),
             };
             let dark = ui::is_dark_theme();
-            let spec = overlay::spec_from(anchor, tag, style, dark);
+            let title_pill = ctx.settings().title_pill;
+            let spec = overlay::spec_from(anchor, tag, style, dark, title_pill);
             if overlay::set_spec(spec) {
                 ui::post_overlay(main_hwnd);
             }

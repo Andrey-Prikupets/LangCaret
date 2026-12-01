@@ -37,6 +37,8 @@ pub struct AppSettings {
     pub autostart: bool,
     /// Whether the cursor engine reacts to layout switches.
     pub engine_enabled: bool,
+    /// Show a title-bar pill when caret coordinates are not available.
+    pub title_pill: bool,
     pub active_tag: Option<String>,
 }
 
@@ -46,6 +48,7 @@ impl Default for AppSettings {
             profiles: Vec::new(),
             autostart: true,
             engine_enabled: true,
+            title_pill: false,
             active_tag: None,
         }
     }

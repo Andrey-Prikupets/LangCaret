@@ -5,7 +5,8 @@ use std::sync::Mutex;
 use windows::core::{w, PCWSTR};
 use windows::Win32::Foundation::{HINSTANCE, HWND, LPARAM, LRESULT, RECT, WPARAM};
 use windows::Win32::Graphics::Gdi::{
-    BeginPaint, EndPaint, DT_CENTER, DT_NOPREFIX, DT_SINGLELINE, DT_VCENTER, PAINTSTRUCT,
+    BeginPaint, EndPaint, GetMonitorInfoW, MonitorFromRect, DT_CENTER, DT_NOPREFIX, DT_SINGLELINE,
+    DT_VCENTER, MONITORINFO, MONITOR_DEFAULTTONEAREST, PAINTSTRUCT,
 };
 use windows::Win32::UI::WindowsAndMessaging::{
     CreateWindowExW, DefWindowProcW, GetClientRect, RegisterClassW, SetWindowPos, ShowWindow,
@@ -67,8 +68,25 @@ pub unsafe fn show(anchor: RECT, label: &str) {
     };
     let width = text_w + scale(14, factor);
     let height = text_h + scale(8, factor);
-    let x = anchor.left + (anchor.right - anchor.left - width) / 2;
-    let y = (anchor.top - height - scale(4, factor)).max(0);
+    let mut x = anchor.left + (anchor.right - anchor.left - width) / 2;
+    let gap = scale(4, factor);
+    let mut y = anchor.top - height - gap;
+
+    let monitor = MonitorFromRect(&anchor, MONITOR_DEFAULTTONEAREST);
+    let mut info = MONITORINFO {
+        cbSize: std::mem::size_of::<MONITORINFO>() as u32,
+        ..Default::default()
+    };
+    if GetMonitorInfoW(monitor, &mut info).as_bool() {
+        let work = info.rcWork;
+        if y < work.top {
+            y = anchor.bottom + gap;
+        }
+        x = x.clamp(work.left, (work.right - width).max(work.left));
+        y = y.clamp(work.top, (work.bottom - height).max(work.top));
+    } else if y < 0 {
+        y = anchor.bottom + gap;
+    }
 
     *CAPTION.lock().unwrap_or_else(|e| e.into_inner()) = label.to_string();
     let _ = SetWindowPos(

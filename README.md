@@ -60,4 +60,4 @@ cargo clippy --target x86_64-pc-windows-gnu -- -D warnings
 
 ---
 
-by Andrey Prikupets, 2027
+© by Andrey Prikupets, 2027

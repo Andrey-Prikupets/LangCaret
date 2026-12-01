@@ -12,6 +12,7 @@ pub enum Hit {
     Radius(usize),
     Colour(usize),
     Start,
+    TitlePill,
 }
 
 pub struct RowView {
@@ -40,6 +41,7 @@ pub struct Metrics {
     pub name_height: i32,
     pub sub_height: i32,
     pub start_label_width: i32,
+    pub pill_label_width: i32,
     pub copyright_width: i32,
     pub min_client_width: i32,
     pub min_client_height: i32,
@@ -50,13 +52,15 @@ pub struct Metrics {
 pub struct Layout {
     pub metrics: Metrics,
     pub info: RECT,
+    pub copyright: RECT,
     pub list: RECT,
     pub rows: Vec<RowView>,
     pub error: Option<RECT>,
     pub rule: RECT,
     pub start_box: RECT,
     pub start_label: RECT,
-    pub copyright: RECT,
+    pub pill_box: RECT,
+    pub pill_label: RECT,
 }
 
 const PAD: i32 = 20;
@@ -112,8 +116,10 @@ pub fn measure(
                 };
                 let start_label_width =
                     theme::measure_text("Start with Windows", fonts.body).0 + scale(8, factor);
+                let pill_label_width =
+                    theme::measure_text("Use window title pill", fonts.body).0 + scale(8, factor);
                 let copyright_width =
-                    theme::measure_text("by Andrey Prikupets, 2027", fonts.small).0
+                    theme::measure_text("© by Andrey Prikupets, 2027", fonts.small).0
                         + scale(8, factor);
                 (
                     name_h.max(scale(18, factor)),
@@ -122,6 +128,7 @@ pub fn measure(
                     code_width,
                     max_text_w,
                     start_label_width,
+                    pill_label_width,
                     copyright_width,
                 )
             }
@@ -133,9 +140,30 @@ pub fn measure(
                 scale(46, factor),
                 scale(160, factor),
                 scale(140, factor),
-                scale(150, factor),
+                scale(145, factor),
+                scale(165, factor),
             )
         };
+
+    let (
+        name_h,
+        sub_h,
+        mono_h,
+        code_width,
+        max_text_w,
+        start_label_width,
+        pill_label_width,
+        copyright_width,
+    ) = (
+        name_h,
+        sub_h,
+        mono_h,
+        code_width,
+        max_text_w,
+        start_label_width,
+        pill_label_width,
+        copyright_width,
+    );
 
     let has_sub = profiles.iter().any(|p| p.english_name != p.native_name);
     let row_height = if has_sub {
@@ -163,11 +191,16 @@ pub fn measure(
         + scale(16, factor)
         + scale(9, factor)
         + start_label_width
+        + scale(18, factor)
         + scale(16, factor)
-        + copyright_width
+        + scale(9, factor)
+        + pill_label_width
         + pad;
+    let header_min_w = pad * 2 + scale(22, factor) * 2 + scale(16, factor) + copyright_width;
 
-    let preferred_client_width = (pad * 2 + row_chrome_w + max_text_w).max(footer_min_w);
+    let preferred_client_width = (pad * 2 + row_chrome_w + max_text_w)
+        .max(footer_min_w)
+        .max(header_min_w);
     let rows_h = if profiles.is_empty() {
         scale(44, factor)
     } else {
@@ -189,8 +222,11 @@ pub fn measure(
         name_height: name_h,
         sub_height: sub_h,
         start_label_width,
+        pill_label_width,
         copyright_width,
-        min_client_width: (pad * 2 + row_chrome_w + scale(110, factor)).max(footer_min_w),
+        min_client_width: (pad * 2 + row_chrome_w + scale(110, factor))
+            .max(footer_min_w)
+            .max(header_min_w),
         min_client_height: list_top + row_height + scale(8, factor) + footer_height,
         preferred_client_width,
         preferred_client_height,
@@ -315,12 +351,18 @@ pub fn compute(
         right: start_box.right + scale(9, factor) + metrics.start_label_width,
         bottom: client.bottom - scale(6, factor),
     };
-    let copyright = RECT {
-        left: client.right - pad - metrics.copyright_width,
+    let pill_label = RECT {
+        left: client.right - pad - metrics.pill_label_width,
         top: footer_top + scale(6, factor),
         right: client.right - pad,
         bottom: client.bottom - scale(6, factor),
     };
+    let pill_box = rect(
+        pill_label.left - scale(9, factor) - box_size,
+        footer_mid - box_size / 2,
+        box_size,
+        box_size,
+    );
 
     let info_size = scale(22, factor);
     let info = rect(
@@ -329,10 +371,17 @@ pub fn compute(
         info_size,
         info_size,
     );
+    let copyright = RECT {
+        left: pad + info_size + scale(8, factor),
+        top: scale(8, factor),
+        right: info.left - scale(8, factor),
+        bottom: scale(8, factor) + info_size,
+    };
 
     Layout {
         metrics,
         info,
+        copyright,
         list,
         rows,
         error: error_area,
@@ -344,7 +393,8 @@ pub fn compute(
         },
         start_box,
         start_label,
-        copyright,
+        pill_box,
+        pill_label,
     }
 }
 
@@ -356,6 +406,7 @@ pub fn tab_order(layout: &Layout) -> Vec<Hit> {
         order.push(Hit::Colour(row.index));
     }
     order.push(Hit::Start);
+    order.push(Hit::TitlePill);
     order
 }
 
@@ -365,6 +416,9 @@ pub fn hit(layout: &Layout, x: i32, y: i32) -> Hit {
     }
     if contains(&layout.start_box, x, y) || contains(&layout.start_label, x, y) {
         return Hit::Start;
+    }
+    if contains(&layout.pill_box, x, y) || contains(&layout.pill_label, x, y) {
+        return Hit::TitlePill;
     }
     if !contains(&layout.list, x, y) {
         return Hit::None;
@@ -389,6 +443,7 @@ pub fn hit(layout: &Layout, x: i32, y: i32) -> Hit {
 pub fn anchor(layout: &Layout, hit: Hit) -> Option<RECT> {
     match hit {
         Hit::Info => Some(layout.info),
+        Hit::TitlePill => Some(layout.pill_box),
         Hit::Enable(index) => layout.rows.get(index).map(|row| row.enable_box),
         Hit::Radius(index) => layout.rows.get(index).map(|row| row.radius),
         Hit::Colour(index) => layout.rows.get(index).map(|row| row.colour),

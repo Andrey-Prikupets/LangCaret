@@ -436,7 +436,7 @@ unsafe extern "system" fn wndproc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) 
                 let _ = KillTimer(hwnd, TOOLTIP_TIMER);
                 if matches!(
                     hit,
-                    Hit::Info | Hit::Enable(_) | Hit::Radius(_) | Hit::Colour(_)
+                    Hit::Info | Hit::TitlePill | Hit::Enable(_) | Hit::Radius(_) | Hit::Colour(_)
                 ) {
                     let _ = SetTimer(hwnd, TOOLTIP_TIMER, 350, None);
                 }
@@ -466,7 +466,11 @@ unsafe extern "system" fn wndproc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) 
                 let hover = state().hover;
                 if let Some(anchor) = anchor_of(hwnd, hover) {
                     match hover {
-                        Hit::Info => tooltip::show(anchor, "Compatibility"),
+                        Hit::Info => tooltip::show(anchor, "Compatibility note"),
+                        Hit::TitlePill => tooltip::show(
+                            anchor,
+                            "Use window title pill if caret halo is not supported",
+                        ),
                         Hit::Enable(_) => tooltip::show(anchor, "Enable"),
                         Hit::Radius(index) => {
                             if let Some(profile) = app::ctx().profiles().get(index) {
@@ -669,7 +673,7 @@ unsafe fn remove_tray(hwnd: HWND) {
 fn is_button(hit: Hit) -> bool {
     matches!(
         hit,
-        Hit::Info | Hit::Enable(_) | Hit::Radius(_) | Hit::Colour(_) | Hit::Start
+        Hit::Info | Hit::Enable(_) | Hit::Radius(_) | Hit::Colour(_) | Hit::Start | Hit::TitlePill
     )
 }
 
@@ -680,8 +684,19 @@ unsafe fn activate(hwnd: HWND, hit: Hit) {
         Hit::Radius(index) => open_radius(hwnd, index),
         Hit::Colour(index) => open_colour(hwnd, index),
         Hit::Start => toggle_autostart(hwnd),
+        Hit::TitlePill => toggle_title_pill(hwnd),
         Hit::Row(_) | Hit::None => {}
     }
+}
+
+unsafe fn toggle_title_pill(hwnd: HWND) {
+    let ctx = app::ctx();
+    let wanted = !ctx.settings().title_pill;
+    match ctx.set_title_pill(wanted) {
+        Ok(()) => ctx.set_error(None),
+        Err(error) => ctx.set_error(Some(error)),
+    }
+    paint::invalidate(hwnd);
 }
 
 unsafe fn show_compatibility(hwnd: HWND) {

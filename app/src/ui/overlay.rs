@@ -379,6 +379,7 @@ pub fn spec_from(
     tag: Option<&str>,
     style: Option<&langcaret_core::CursorStyle>,
     dark: bool,
+    title_pill_enabled: bool,
 ) -> OverlaySpec {
     let (Some(anchor), Some(tag), Some(style)) = (anchor, tag, style) else {
         return OverlaySpec::Hidden;
@@ -391,12 +392,18 @@ pub fn spec_from(
             radius: style.radius,
             color,
         },
-        IndicatorAnchor::TitleBar(bounds) => OverlaySpec::TitlePill {
-            bounds,
-            tag: tag.to_string(),
-            color,
-            dark,
-        },
+        IndicatorAnchor::TitleBar(bounds) => {
+            if title_pill_enabled {
+                OverlaySpec::TitlePill {
+                    bounds,
+                    tag: tag.to_string(),
+                    color,
+                    dark,
+                }
+            } else {
+                OverlaySpec::Hidden
+            }
+        }
     }
 }
 
