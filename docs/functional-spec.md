@@ -79,7 +79,7 @@ LangCaret is a native Windows desktop utility written in Rust that shows a visua
 - `Escape`: Clears focus (or closes an open popup picker).
 
 ### 4.5 System Tray
-- Registers an orange halo notification icon (`#F97316`, `Shell_NotifyIconW`) on startup and re-registers on `TaskbarCreated` if Explorer restarts.
+- Registers an orange halo notification icon (`#F97316` with a centred white text caret with caps, `Shell_NotifyIconW`) on startup and re-registers on `TaskbarCreated` if Explorer restarts.
 - **Left-click / Double-click:** Restores and focuses the main window, refreshes theme, and rescans layouts.
 - **Right-click Menu:**
   - `Show LangCaret`

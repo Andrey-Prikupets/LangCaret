@@ -10,10 +10,42 @@ use windows::Win32::Graphics::Gdi::{
 };
 use windows::Win32::UI::WindowsAndMessaging::{CreateIconIndirect, HICON, ICONINFO};
 
-/// Orange halo reads clearly on both the light and the dark taskbar.
+/// Orange halo with a white text caret (with caps) centred inside it.
 pub unsafe fn app_icon() -> HICON {
     let style = CursorStyle::new(HaloRadius::Large, "#F97316");
-    icon_from(&render(&style)).unwrap_or_default()
+    let mut raster = render(&style);
+    draw_caret_overlay(&mut raster);
+    icon_from(&raster).unwrap_or_default()
+}
+
+fn draw_caret_overlay(raster: &mut Raster) {
+    let w = raster.width;
+    let h = raster.height;
+    let cx = w / 2;
+    let top = 6;
+    let bottom = h - 6;
+    let cap_half = 5;
+    let caret_colour: u32 = 0xFFFF_FFFF;
+
+    let mut set = |x: u32, y: u32| {
+        if x < w && y < h {
+            raster.pixels[(y * w + x) as usize] = caret_colour;
+        }
+    };
+
+    // Vertical stick (2 px wide)
+    for y in top..bottom {
+        set(cx - 1, y);
+        set(cx, y);
+    }
+
+    // Top and bottom caps (2 px tall)
+    for x in (cx - cap_half)..(cx + cap_half) {
+        set(x, top);
+        set(x, top + 1);
+        set(x, bottom - 2);
+        set(x, bottom - 1);
+    }
 }
 
 unsafe fn icon_from(raster: &Raster) -> Result<HICON, String> {
