@@ -113,18 +113,18 @@ if not "%WATCH_STATUS%"=="0" (
     exit /b %RUN_ID%
 )
 
-echo [CI] Workflow %RUN_ID% succeeded! Downloading LangCaret.exe for %TAG%...
+echo [CI] Workflow %RUN_ID% succeeded. Downloading LangCaret.exe for %TAG%...
 
 if exist "%TEMP_DL_DIR%" rd /s /q "%TEMP_DL_DIR%" >nul 2>&1
 mkdir "%TEMP_DL_DIR%" >nul 2>&1
 
 gh release download "%TAG%" --pattern "LangCaret.exe" --dir "%TEMP_DL_DIR%" --clobber >nul 2>&1
-if not "%ERRORLEVEL%"=="0" (
+if errorlevel 1 (
     echo [CI] Release download fallback: trying Actions artifact download for run %RUN_ID%...
     gh run download %RUN_ID% --dir "%TEMP_DL_DIR%"
 )
-if not "%ERRORLEVEL%"=="0" (
-    echo [ERROR] Binary download failed for %TAG% (run %RUN_ID%).
+if errorlevel 1 (
+    echo [ERROR] Binary download failed for %TAG% - run %RUN_ID%.
     if exist "%TEMP_DL_DIR%" rd /s /q "%TEMP_DL_DIR%" >nul 2>&1
     popd
     exit /b 2
@@ -132,7 +132,7 @@ if not "%ERRORLEVEL%"=="0" (
 
 if not exist "%DIST_DIR%" mkdir "%DIST_DIR%" >nul 2>&1
 copy /y "%TEMP_DL_DIR%\LangCaret.exe" "%DIST_DIR%\LangCaret.exe" >nul
-if not "%ERRORLEVEL%"=="0" (
+if errorlevel 1 (
     echo [ERROR] LangCaret.exe was not found in downloaded release assets.
     if exist "%TEMP_DL_DIR%" rd /s /q "%TEMP_DL_DIR%" >nul 2>&1
     popd
