@@ -1,4 +1,4 @@
-use langcaret_core::{render, style::Caps, CursorStyle, LanguageProfile};
+use langcaret_core::{render, CursorStyle, LanguageProfile};
 use windows::Win32::Foundation::{HWND, POINT, RECT};
 use windows::Win32::Graphics::Gdi::{
     BeginPaint, BitBlt, CreateCompatibleBitmap, CreateCompatibleDC, CreatePen, DeleteDC,
@@ -9,7 +9,7 @@ use windows::Win32::Graphics::Gdi::{
 use windows::Win32::UI::WindowsAndMessaging::GetClientRect;
 
 use super::layout::{self, Hit, RowView};
-use super::theme::{self, card, fill, raster, rect, scale, text, Fonts, DT_UNDERLINE};
+use super::theme::{self, card, fill, raster, rect, scale, text, Fonts, Palette, DT_UNDERLINE};
 use crate::app;
 use crate::ui;
 
@@ -61,41 +61,24 @@ unsafe fn draw(hdc: HDC, client: &RECT, hover: Hit, focus: Option<Hit>) {
     let active = ctx.active_tag();
     let error = ctx.error();
     let autostart = ctx.settings().autostart;
+    let guard = ui::fonts();
+    let Some(fonts) = guard.as_ref() else {
+        return;
+    };
+
     let factor = ui::factor();
+    let metrics = layout::measure(&profiles, Some(fonts), factor, error.is_some());
     let layout = layout::compute(
         *client,
+        metrics,
         factor,
         profiles.len(),
         error.is_some(),
         ui::scroll(),
     );
 
-    let guard = ui::fonts();
-    let Some(fonts) = guard.as_ref() else {
-        return;
-    };
-
-    fill(hdc, client, theme::BG);
-
-    let glyph = render(&CursorStyle::new(3, "#2F6FED", Caps::Both));
-    raster(hdc, &glyph, layout.brand_glyph, theme::ACCENT);
-    text(
-        hdc,
-        "LangCaret",
-        layout.brand,
-        fonts.brand,
-        theme::INK,
-        DT_LEFT | DT_SINGLELINE | DT_VCENTER | DT_NOPREFIX,
-    );
-    button(
-        hdc,
-        "Rescan",
-        &layout.rescan,
-        hover == Hit::Rescan,
-        focus == Some(Hit::Rescan),
-        fonts,
-        factor,
-    );
+    let palette = theme::current();
+    fill(hdc, client, palette.bg);
 
     if profiles.is_empty() {
         text(
@@ -108,7 +91,7 @@ unsafe fn draw(hdc: HDC, client: &RECT, hover: Hit, focus: Option<Hit>) {
                 bottom: layout.list.top + scale(40, factor),
             },
             fonts.body,
-            theme::MUTED,
+            palette.muted,
             DT_LEFT | DT_SINGLELINE | DT_VCENTER | DT_NOPREFIX,
         );
     }
@@ -133,6 +116,7 @@ unsafe fn draw(hdc: HDC, client: &RECT, hover: Hit, focus: Option<Hit>) {
             hover,
             focus,
             fonts,
+            &palette,
             factor,
         );
     }
@@ -144,34 +128,34 @@ unsafe fn draw(hdc: HDC, client: &RECT, hover: Hit, focus: Option<Hit>) {
             message,
             area,
             fonts.small,
-            theme::DANGER,
+            palette.danger,
             DT_LEFT | DT_SINGLELINE | DT_VCENTER | DT_END_ELLIPSIS | DT_NOPREFIX,
         );
     }
 
-    fill(hdc, &layout.rule, theme::BORDER);
+    fill(hdc, &layout.rule, palette.border);
 
     let box_colour = if autostart {
-        theme::ACCENT
+        palette.accent
     } else {
-        theme::CARD
+        palette.card
     };
     card(
         hdc,
         &layout.start_box,
         scale(4, factor),
         box_colour,
-        theme::BORDER_STRONG,
+        palette.border_strong,
     );
     if autostart {
-        check_mark(hdc, &layout.start_box, factor);
+        check_mark(hdc, &layout.start_box, &palette, factor);
     }
     text(
         hdc,
         "Start with Windows",
         layout.start_label,
         fonts.body,
-        theme::BODY,
+        palette.body,
         DT_LEFT | DT_SINGLELINE | DT_VCENTER | DT_NOPREFIX,
     );
 
@@ -185,7 +169,7 @@ unsafe fn draw(hdc: HDC, client: &RECT, hover: Hit, focus: Option<Hit>) {
         "Restore Windows caret",
         layout.restore,
         fonts.body,
-        theme::ACCENT,
+        palette.accent,
         restore_format,
     );
 
@@ -193,10 +177,10 @@ unsafe fn draw(hdc: HDC, client: &RECT, hover: Hit, focus: Option<Hit>) {
         let area = RECT {
             left: layout.start_box.left - scale(5, factor),
             top: layout.start_box.top - scale(5, factor),
-            right: layout.start_label.left + scale(160, factor),
+            right: layout.start_label.right + scale(2, factor),
             bottom: layout.start_box.bottom + scale(5, factor),
         };
-        theme::outline(hdc, &area, scale(6, factor), theme::ACCENT, 2);
+        theme::outline(hdc, &area, scale(6, factor), palette.accent, 2);
     }
     if focus == Some(Hit::Restore) {
         let area = RECT {
@@ -205,7 +189,7 @@ unsafe fn draw(hdc: HDC, client: &RECT, hover: Hit, focus: Option<Hit>) {
             right: layout.restore.right + scale(2, factor),
             bottom: layout.restore.bottom - scale(2, factor),
         };
-        theme::outline(hdc, &area, scale(6, factor), theme::ACCENT, 2);
+        theme::outline(hdc, &area, scale(6, factor), palette.accent, 2);
     }
 }
 
@@ -218,21 +202,22 @@ unsafe fn draw_row(
     hover: Hit,
     focus: Option<Hit>,
     fonts: &Fonts,
+    palette: &Palette,
     factor: f32,
 ) {
     let edge = if is_active {
-        theme::ACCENT
+        palette.accent
     } else {
-        theme::BORDER
+        palette.border
     };
-    card(hdc, &row.card, scale(10, factor), theme::CARD, edge);
+    card(hdc, &row.card, scale(10, factor), palette.card, edge);
 
     text(
         hdc,
         &profile.tag.to_uppercase(),
         row.code,
         fonts.mono,
-        theme::MUTED,
+        palette.muted,
         DT_LEFT | DT_SINGLELINE | DT_VCENTER | DT_NOPREFIX,
     );
 
@@ -242,7 +227,7 @@ unsafe fn draw_row(
         &profile.native_name,
         row.name,
         name_font,
-        theme::INK,
+        palette.ink,
         DT_LEFT | DT_SINGLELINE | DT_VCENTER | DT_END_ELLIPSIS | DT_NOPREFIX,
     );
 
@@ -251,7 +236,7 @@ unsafe fn draw_row(
         let star_x =
             (row.name.left + width + scale(12, factor)).min(row.name.right - scale(10, factor));
         let middle = (row.name.top + row.name.bottom) / 2;
-        theme::star(hdc, star_x, middle, scale(6, factor), theme::STAR);
+        theme::star(hdc, star_x, middle, scale(6, factor), palette.star);
     }
 
     let sub = if profile.english_name == profile.native_name {
@@ -264,7 +249,7 @@ unsafe fn draw_row(
         &sub,
         row.sub,
         fonts.small,
-        theme::MUTED,
+        palette.muted,
         DT_LEFT | DT_SINGLELINE | DT_VCENTER | DT_END_ELLIPSIS | DT_NOPREFIX,
     );
 
@@ -272,8 +257,8 @@ unsafe fn draw_row(
         hdc,
         &row.specimen,
         scale(10, factor),
-        theme::SPECIMEN,
-        theme::BORDER,
+        palette.specimen,
+        palette.border,
     );
     let inset = scale(6, factor);
     let image = render(&profile.style);
@@ -294,7 +279,14 @@ unsafe fn draw_row(
         (&row.thickness, Hit::Thickness(row.index)),
         (&row.colour, Hit::Colour(row.index)),
     ] {
-        slot(hdc, area, hover == target, focus == Some(target), factor);
+        slot(
+            hdc,
+            area,
+            hover == target,
+            focus == Some(target),
+            palette,
+            factor,
+        );
     }
 
     // The form button previews the caps as a miniature cursor, always thin so
@@ -312,7 +304,7 @@ unsafe fn draw_row(
         &profile.style.thickness.to_string(),
         row.thickness,
         fonts.strong,
-        theme::BODY,
+        palette.body,
         DT_CENTER | DT_SINGLELINE | DT_VCENTER | DT_NOPREFIX,
     );
 
@@ -322,16 +314,27 @@ unsafe fn draw_row(
         &swatch,
         scale(4, factor),
         theme::color_of(&profile.style),
-        theme::BORDER_STRONG,
+        palette.border_strong,
     );
 }
 
-unsafe fn slot(hdc: HDC, area: &RECT, hovered: bool, focused: bool, factor: f32) {
-    let fill_colour = if hovered { theme::HOVER } else { theme::CARD };
-    let edge = if hovered {
-        theme::BORDER_STRONG
+unsafe fn slot(
+    hdc: HDC,
+    area: &RECT,
+    hovered: bool,
+    focused: bool,
+    palette: &Palette,
+    factor: f32,
+) {
+    let fill_colour = if hovered {
+        palette.hover
     } else {
-        theme::BORDER
+        palette.card
+    };
+    let edge = if hovered {
+        palette.border_strong
+    } else {
+        palette.border
     };
     card(hdc, area, scale(8, factor), fill_colour, edge);
     if focused {
@@ -339,53 +342,17 @@ unsafe fn slot(hdc: HDC, area: &RECT, hovered: bool, focused: bool, factor: f32)
             hdc,
             &inset(area, scale(2, factor)),
             scale(6, factor),
-            theme::ACCENT,
+            palette.accent,
             2,
         );
     }
 }
 
-unsafe fn button(
-    hdc: HDC,
-    label: &str,
-    area: &RECT,
-    hovered: bool,
-    focused: bool,
-    fonts: &Fonts,
-    factor: f32,
-) {
-    let fill_colour = if hovered { theme::HOVER } else { theme::CARD };
-    card(
-        hdc,
-        area,
-        scale(8, factor),
-        fill_colour,
-        theme::BORDER_STRONG,
-    );
-    if focused {
-        theme::outline(
-            hdc,
-            &inset(area, scale(2, factor)),
-            scale(6, factor),
-            theme::ACCENT,
-            2,
-        );
-    }
-    text(
-        hdc,
-        label,
-        *area,
-        fonts.body,
-        theme::BODY,
-        DT_CENTER | DT_SINGLELINE | DT_VCENTER | DT_NOPREFIX,
-    );
-}
-
-unsafe fn check_mark(hdc: HDC, area: &RECT, factor: f32) {
+unsafe fn check_mark(hdc: HDC, area: &RECT, palette: &Palette, factor: f32) {
     let pen = CreatePen(
         windows::Win32::Graphics::Gdi::PS_SOLID,
         (2.0 * factor).round().max(1.0) as i32,
-        theme::CARD,
+        palette.check,
     );
     let previous = SelectObject(hdc, HGDIOBJ(pen.0));
     let width = area.right - area.left;

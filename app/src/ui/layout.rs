@@ -1,11 +1,11 @@
+use langcaret_core::LanguageProfile;
 use windows::Win32::Foundation::RECT;
 
-use super::theme::{contains, rect, scale};
+use super::theme::{self, contains, rect, scale, Fonts};
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum Hit {
     None,
-    Rescan,
     Row(usize),
     Form(usize),
     Thickness(usize),
@@ -26,10 +26,29 @@ pub struct RowView {
     pub colour: RECT,
 }
 
+#[derive(Clone, Copy)]
+pub struct Metrics {
+    pub row_height: i32,
+    pub gap: i32,
+    pub footer_height: i32,
+    pub error_height: i32,
+    pub button: i32,
+    pub button_gap: i32,
+    pub specimen: i32,
+    pub code_width: i32,
+    pub code_height: i32,
+    pub name_height: i32,
+    pub sub_height: i32,
+    pub start_label_width: i32,
+    pub restore_width: i32,
+    pub min_client_width: i32,
+    pub min_client_height: i32,
+    pub preferred_client_width: i32,
+    pub preferred_client_height: i32,
+}
+
 pub struct Layout {
-    pub brand_glyph: RECT,
-    pub brand: RECT,
-    pub rescan: RECT,
+    pub metrics: Metrics,
     pub list: RECT,
     pub rows: Vec<RowView>,
     pub error: Option<RECT>,
@@ -40,7 +59,7 @@ pub struct Layout {
 }
 
 const PAD: i32 = 20;
-const HEADER: i32 = 60;
+const HEADER: i32 = 16;
 const FOOTER: i32 = 58;
 const ERROR: i32 = 34;
 const ROW: i32 = 60;
@@ -49,40 +68,163 @@ const BUTTON: i32 = 30;
 const BUTTON_GAP: i32 = 8;
 const SPECIMEN: i32 = 40;
 
-fn row_pitch(factor: f32) -> i32 {
-    scale(ROW + GAP, factor)
+pub fn measure(
+    profiles: &[LanguageProfile],
+    fonts: Option<&Fonts>,
+    factor: f32,
+    error: bool,
+) -> Metrics {
+    let pad = scale(PAD, factor);
+    let gap = scale(GAP, factor);
+    let button_gap = scale(BUTTON_GAP, factor);
+    let list_top = scale(HEADER, factor);
+
+    let (
+        name_h,
+        sub_h,
+        mono_h,
+        code_width,
+        max_text_w,
+        start_label_width,
+        restore_width,
+    ) = if let Some(fonts) = fonts {
+        unsafe {
+            let (_, name_h) = theme::measure_text("Ag", fonts.strong);
+            let (_, sub_h) = theme::measure_text("Ag", fonts.small);
+            let (_, mono_h) = theme::measure_text("EN-US", fonts.mono);
+            let code_width = profiles
+                .iter()
+                .map(|p| theme::measure_text(&p.tag.to_uppercase(), fonts.mono).0)
+                .max()
+                .unwrap_or(0)
+                .max(scale(42, factor));
+            let max_text_w = if profiles.is_empty() {
+                theme::measure_text("No keyboard layouts were found.", fonts.body).0
+            } else {
+                profiles
+                    .iter()
+                    .map(|p| {
+                        let name_w =
+                            theme::measure_text(&p.native_name, fonts.strong).0 + scale(22, factor);
+                        let sub_w = if p.english_name != p.native_name {
+                            theme::measure_text(&p.english_name, fonts.small).0
+                        } else {
+                            0
+                        };
+                        name_w.max(sub_w)
+                    })
+                    .max()
+                    .unwrap_or(0)
+            };
+            let start_label_width =
+                theme::measure_text("Start with Windows", fonts.body).0 + scale(8, factor);
+            let restore_width =
+                theme::measure_text("Restore Windows caret", fonts.body).0 + scale(8, factor);
+            (
+                name_h.max(scale(18, factor)),
+                sub_h.max(scale(14, factor)),
+                mono_h.max(scale(16, factor)),
+                code_width,
+                max_text_w,
+                start_label_width,
+                restore_width,
+            )
+        }
+    } else {
+        (
+            scale(20, factor),
+            scale(15, factor),
+            scale(18, factor),
+            scale(46, factor),
+            scale(160, factor),
+            scale(140, factor),
+            scale(150, factor),
+        )
+    };
+
+    let has_sub = profiles.iter().any(|p| p.english_name != p.native_name);
+    let row_height = if has_sub {
+        (name_h + sub_h + scale(22, factor)).max(scale(ROW, factor))
+    } else {
+        (name_h + scale(36, factor)).max(scale(ROW, factor))
+    };
+    let button = (name_h + scale(14, factor)).max(scale(BUTTON, factor));
+    let specimen = (button + scale(10, factor))
+        .min(row_height - scale(14, factor))
+        .max(scale(SPECIMEN, factor));
+    let footer_height = (name_h + scale(38, factor)).max(scale(FOOTER, factor));
+    let error_height = (sub_h + scale(16, factor)).max(scale(ERROR, factor));
+
+    let row_chrome_w = scale(16, factor)
+        + code_width
+        + scale(10, factor)
+        + scale(12, factor)
+        + specimen
+        + scale(12, factor)
+        + (button * 3 + button_gap * 2)
+        + scale(14, factor);
+    let footer_min_w = pad
+        + scale(16, factor)
+        + scale(9, factor)
+        + start_label_width
+        + scale(20, factor)
+        + restore_width
+        + pad;
+
+    let preferred_client_width = (pad * 2 + row_chrome_w + max_text_w).max(footer_min_w);
+    let rows_h = if profiles.is_empty() {
+        scale(44, factor)
+    } else {
+        profiles.len() as i32 * (row_height + gap) - gap + scale(8, factor)
+    };
+    let preferred_client_height =
+        list_top + rows_h + if error { error_height } else { 0 } + footer_height;
+
+    Metrics {
+        row_height,
+        gap,
+        footer_height,
+        error_height,
+        button,
+        button_gap,
+        specimen,
+        code_width,
+        code_height: mono_h,
+        name_height: name_h,
+        sub_height: sub_h,
+        start_label_width,
+        restore_width,
+        min_client_width: footer_min_w,
+        min_client_height: list_top + row_height + scale(8, factor) + footer_height,
+        preferred_client_width,
+        preferred_client_height,
+    }
 }
 
-pub fn max_scroll(client: RECT, factor: f32, count: usize) -> i32 {
-    let list_height = list_height(client, factor, false);
-    let total = count as i32 * row_pitch(factor) - scale(GAP, factor);
-    (total - list_height).max(0)
+pub fn max_scroll(client: RECT, metrics: &Metrics, factor: f32, count: usize) -> i32 {
+    let list_h = list_height(client, metrics, factor, false);
+    let total = (count as i32 * (metrics.row_height + metrics.gap) - metrics.gap).max(0);
+    (total - list_h).max(0)
 }
 
-fn list_height(client: RECT, factor: f32, error: bool) -> i32 {
+fn list_height(client: RECT, metrics: &Metrics, factor: f32, error: bool) -> i32 {
     let top = scale(HEADER, factor);
-    let footer = scale(FOOTER + if error { ERROR } else { 0 }, factor);
+    let footer = metrics.footer_height + if error { metrics.error_height } else { 0 };
     (client.bottom - footer - top).max(0)
 }
 
-pub fn compute(client: RECT, factor: f32, count: usize, error: bool, scroll: i32) -> Layout {
+pub fn compute(
+    client: RECT,
+    metrics: Metrics,
+    factor: f32,
+    count: usize,
+    error: bool,
+    scroll: i32,
+) -> Layout {
     let pad = scale(PAD, factor);
-    let brand_glyph = rect(pad, scale(19, factor), scale(22, factor), scale(22, factor));
-    let brand = rect(
-        brand_glyph.right + scale(10, factor),
-        scale(14, factor),
-        scale(220, factor),
-        scale(32, factor),
-    );
-    let rescan = rect(
-        client.right - pad - scale(88, factor),
-        scale(20, factor),
-        scale(88, factor),
-        scale(30, factor),
-    );
 
-    let footer_top = client.bottom - scale(FOOTER, factor);
-    let error_top = footer_top - if error { scale(ERROR, factor) } else { 0 };
+    let footer_top = client.bottom - metrics.footer_height;
+    let error_top = footer_top - if error { metrics.error_height } else { 0 };
     let list = RECT {
         left: pad,
         top: scale(HEADER, factor),
@@ -94,13 +236,13 @@ pub fn compute(client: RECT, factor: f32, count: usize, error: bool, scroll: i32
             pad,
             error_top + scale(2, factor),
             list.right - list.left,
-            scale(ERROR, factor) - scale(6, factor),
+            metrics.error_height - scale(6, factor),
         )
     });
 
-    let row_height = scale(ROW, factor);
-    let pitch = row_pitch(factor);
-    let width = (list.right - list.left).max(scale(320, factor));
+    let row_height = metrics.row_height;
+    let pitch = row_height + metrics.gap;
+    let width = (list.right - list.left).max(scale(260, factor));
     let mut rows = Vec::with_capacity(count);
     for index in 0..count {
         let top = list.top + scale(4, factor) + index as i32 * pitch - scroll;
@@ -112,8 +254,8 @@ pub fn compute(client: RECT, factor: f32, count: usize, error: bool, scroll: i32
         };
         let middle = card.top + row_height / 2;
 
-        let button = scale(BUTTON, factor);
-        let button_gap = scale(BUTTON_GAP, factor);
+        let button = metrics.button;
+        let button_gap = metrics.button_gap;
         let block_right = card.right - scale(14, factor);
         let block_left = block_right - (button * 3 + button_gap * 2);
         let button_top = middle - button / 2;
@@ -121,7 +263,7 @@ pub fn compute(client: RECT, factor: f32, count: usize, error: bool, scroll: i32
         let thickness = rect(form.right + button_gap, button_top, button, button);
         let colour = rect(thickness.right + button_gap, button_top, button, button);
 
-        let size = scale(SPECIMEN, factor);
+        let size = metrics.specimen;
         let specimen = rect(
             block_left - scale(12, factor) - size,
             middle - size / 2,
@@ -132,22 +274,22 @@ pub fn compute(client: RECT, factor: f32, count: usize, error: bool, scroll: i32
         let text_left = card.left + scale(16, factor);
         let code = rect(
             text_left,
-            middle - scale(9, factor),
-            scale(46, factor),
-            scale(18, factor),
+            middle - metrics.code_height / 2,
+            metrics.code_width,
+            metrics.code_height,
         );
         let name_left = code.right + scale(10, factor);
         let name = RECT {
             left: name_left,
-            top: middle - scale(19, factor),
+            top: middle - metrics.name_height / 2,
             right: specimen.left - scale(8, factor),
-            bottom: middle - scale(1, factor),
+            bottom: middle + (metrics.name_height + 1) / 2,
         };
         let sub = RECT {
             left: name_left,
-            top: middle + scale(1, factor),
+            top: name.bottom + scale(1, factor),
             right: specimen.left - scale(8, factor),
-            bottom: middle + scale(16, factor),
+            bottom: name.bottom + scale(1, factor) + metrics.sub_height,
         };
 
         rows.push(RowView {
@@ -163,29 +305,24 @@ pub fn compute(client: RECT, factor: f32, count: usize, error: bool, scroll: i32
         });
     }
 
-    let start_box = rect(
-        pad,
-        footer_top + scale(21, factor),
-        scale(16, factor),
-        scale(16, factor),
-    );
+    let box_size = scale(16, factor);
+    let footer_mid = footer_top + metrics.footer_height / 2;
+    let start_box = rect(pad, footer_mid - box_size / 2, box_size, box_size);
     let start_label = RECT {
         left: start_box.right + scale(9, factor),
-        top: start_box.top - scale(3, factor),
-        right: start_box.right + scale(200, factor),
-        bottom: start_box.bottom + scale(3, factor),
+        top: footer_top + scale(6, factor),
+        right: start_box.right + scale(9, factor) + metrics.start_label_width,
+        bottom: client.bottom - scale(6, factor),
     };
     let restore = RECT {
-        left: client.right - pad - scale(190, factor),
-        top: footer_top + scale(12, factor),
+        left: client.right - pad - metrics.restore_width,
+        top: footer_top + scale(6, factor),
         right: client.right - pad,
-        bottom: footer_top + scale(42, factor),
+        bottom: client.bottom - scale(6, factor),
     };
 
     Layout {
-        brand_glyph,
-        brand,
-        rescan,
+        metrics,
         list,
         rows,
         error: error_area,
@@ -202,7 +339,7 @@ pub fn compute(client: RECT, factor: f32, count: usize, error: bool, scroll: i32
 }
 
 pub fn tab_order(layout: &Layout) -> Vec<Hit> {
-    let mut order = vec![Hit::Rescan];
+    let mut order = Vec::new();
     for row in &layout.rows {
         order.push(Hit::Form(row.index));
         order.push(Hit::Thickness(row.index));
@@ -214,9 +351,6 @@ pub fn tab_order(layout: &Layout) -> Vec<Hit> {
 }
 
 pub fn hit(layout: &Layout, x: i32, y: i32) -> Hit {
-    if contains(&layout.rescan, x, y) {
-        return Hit::Rescan;
-    }
     if contains(&layout.start_box, x, y) || contains(&layout.start_label, x, y) {
         return Hit::Start;
     }

@@ -120,13 +120,24 @@ impl AppCtx {
     /// Reconciles the list with Windows' enabled layouts. New languages arrive
     /// with their proposal already applied.
     pub fn sync(&self) -> Result<(), String> {
+        self.sync_if_changed().map(|_| ())
+    }
+
+    /// Reconciles the list with Windows' enabled layouts and returns `true`
+    /// when the profile list changed on disk.
+    pub fn sync_if_changed(&self) -> Result<bool, String> {
         let detected = engine::enabled_languages()?;
-        {
+        let changed = {
             let mut settings = self.settings();
+            let before = settings.profiles.clone();
             settings.sync(&detected);
-            save(&self.config_dir, &settings).map_err(|error| error.to_string())?;
-        }
-        Ok(())
+            let changed = settings.profiles != before;
+            if changed {
+                save(&self.config_dir, &settings).map_err(|error| error.to_string())?;
+            }
+            changed
+        };
+        Ok(changed)
     }
 
     pub fn set_style(&self, tag: &str, style: &CursorStyle) -> Result<(), String> {

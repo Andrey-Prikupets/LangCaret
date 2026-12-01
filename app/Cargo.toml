@@ -23,5 +23,5 @@ windows = { version = "0.58", features = [
 winreg = "0.52"
 
 [[bin]]
-name = "langcaret"
+name = "LangCaret"
 path = "src/main.rs"

@@ -312,8 +312,9 @@ unsafe fn paint(hwnd: HWND, state: *mut State) {
     let mut client = RECT::default();
     let _ = GetClientRect(hwnd, &mut client);
 
-    fill(hdc, &client, theme::CARD);
-    theme::frame(hdc, &client, theme::BORDER_STRONG);
+    let palette = theme::current();
+    fill(hdc, &client, palette.card);
+    theme::frame(hdc, &client, palette.border_strong);
 
     if !state.is_null() {
         let guard = ui::fonts();
@@ -332,11 +333,11 @@ unsafe fn paint(hwnd: HWND, state: *mut State) {
                         hdc,
                         &inset,
                         scale(8, factor),
-                        theme::ACCENT_SOFT,
-                        theme::ACCENT,
+                        palette.accent_soft,
+                        palette.accent,
                     );
                 } else if (*state).hover == Some(index) {
-                    card(hdc, &inset, scale(8, factor), theme::HOVER, theme::BORDER);
+                    card(hdc, &inset, scale(8, factor), palette.hover, palette.border);
                 }
 
                 let preview = rect(
@@ -362,7 +363,7 @@ unsafe fn paint(hwnd: HWND, state: *mut State) {
                     &choice.caption,
                     caption,
                     fonts.small,
-                    theme::MUTED,
+                    palette.muted,
                     DT_CENTER | DT_SINGLELINE | DT_VCENTER | DT_NOPREFIX | DT_END_ELLIPSIS,
                 );
             }

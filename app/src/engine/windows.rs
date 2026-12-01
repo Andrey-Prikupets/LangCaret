@@ -166,8 +166,8 @@ fn set_caret_width(width: u32) -> Result<(), String> {
     unsafe {
         SystemParametersInfoW(
             SPI_SETCARETWIDTH,
-            width,
-            None,
+            0,
+            Some(width as usize as *mut c_void),
             SPIF_UPDATEINIFILE | SPIF_SENDCHANGE,
         )
         .map_err(|error| format!("SystemParametersInfo(SPI_SETCARETWIDTH) failed: {error}"))

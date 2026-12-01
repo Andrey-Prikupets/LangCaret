@@ -6,15 +6,21 @@ mod theme;
 
 use std::ffi::c_void;
 use std::mem::size_of;
-use std::sync::atomic::{AtomicI32, AtomicIsize, AtomicU32, Ordering};
+use std::sync::atomic::{AtomicI32, AtomicIsize, AtomicU32, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard, OnceLock};
 
 use langcaret_core::style::Caps;
 use langcaret_core::{CursorStyle, THICKNESS_STEPS};
 use windows::core::{w, PCWSTR};
-use windows::Win32::Foundation::{COLORREF, HINSTANCE, HWND, LPARAM, LRESULT, POINT, RECT, WPARAM};
-use windows::Win32::Graphics::Gdi::ClientToScreen;
+use windows::Win32::Foundation::{
+    CloseHandle, GetLastError, COLORREF, ERROR_ALREADY_EXISTS, HANDLE, HINSTANCE, HWND, LPARAM,
+    LRESULT, POINT, RECT, WPARAM,
+};
+use windows::Win32::Graphics::Gdi::{
+    ClientToScreen, GetMonitorInfoW, MonitorFromWindow, MONITORINFO, MONITOR_DEFAULTTONEAREST,
+};
 use windows::Win32::System::LibraryLoader::GetModuleHandleW;
+use windows::Win32::System::Threading::CreateMutexW;
 use windows::Win32::UI::Controls::Dialogs::{ChooseColorW, CC_FULLOPEN, CC_RGBINIT, CHOOSECOLORW};
 use windows::Win32::UI::HiDpi::{
     GetDpiForSystem, GetDpiForWindow, SetProcessDpiAwarenessContext,
@@ -31,14 +37,15 @@ use windows::Win32::UI::WindowsAndMessaging::RegisterWindowMessageW;
 use windows::Win32::UI::WindowsAndMessaging::{
     AdjustWindowRectEx, AppendMenuW, CreatePopupMenu, CreateWindowExW, DefWindowProcW, DestroyMenu,
     DestroyWindow, DispatchMessageW, GetClientRect, GetCursorPos, GetMessageW, GetSystemMetrics,
-    LoadCursorW, MessageBoxW, PostMessageW, PostQuitMessage, RegisterClassW, SendMessageW,
-    SetCursor, SetForegroundWindow, SetWindowPos, ShowWindow, TrackPopupMenu, TranslateMessage,
-    CS_HREDRAW, CS_VREDRAW, HICON, HMENU, HTCLIENT, ICON_BIG, ICON_SMALL, IDC_ARROW, IDC_HAND,
-    MB_ICONERROR, MB_OK, MF_SEPARATOR, MF_STRING, MINMAXINFO, MSG, SM_CXSCREEN, SM_CYSCREEN,
-    SWP_NOACTIVATE, SWP_NOZORDER, SW_HIDE, SW_RESTORE, SW_SHOW, TPM_RIGHTBUTTON, WINDOW_EX_STYLE,
-    WM_APP, WM_CLOSE, WM_COMMAND, WM_CREATE, WM_DESTROY, WM_DPICHANGED, WM_ERASEBKGND,
-    WM_GETMINMAXINFO, WM_KEYDOWN, WM_LBUTTONDOWN, WM_MOUSEMOVE, WM_MOUSEWHEEL, WM_NULL, WM_PAINT,
-    WM_SETCURSOR, WM_SETICON, WM_SIZE, WNDCLASSW, WS_OVERLAPPEDWINDOW,
+    IsIconic, IsWindowVisible, LoadCursorW, MessageBoxW, PostMessageW, PostQuitMessage,
+    RegisterClassW, SendMessageW, SetCursor, SetForegroundWindow, SetWindowPos, ShowWindow,
+    TrackPopupMenu, TranslateMessage, CS_HREDRAW, CS_VREDRAW, HICON, HMENU, HTCLIENT, ICON_BIG,
+    ICON_SMALL, IDC_ARROW, IDC_HAND, MB_ICONERROR, MB_ICONINFORMATION, MB_OK, MF_SEPARATOR, MF_STRING, MINMAXINFO, MSG,
+    SM_CXSCREEN, SM_CYSCREEN, SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOZORDER, SW_HIDE, SW_RESTORE,
+    SW_SHOW, TPM_RIGHTBUTTON, WINDOW_EX_STYLE, WM_APP, WM_CLOSE, WM_COMMAND, WM_CREATE, WM_DESTROY,
+    WM_DPICHANGED, WM_ERASEBKGND, WM_GETMINMAXINFO, WM_KEYDOWN, WM_LBUTTONDOWN, WM_MOUSEMOVE,
+    WM_MOUSEWHEEL, WM_NULL, WM_PAINT, WM_SETCURSOR, WM_SETICON, WM_SETTINGCHANGE, WM_SIZE,
+    WNDCLASSW, WS_OVERLAPPEDWINDOW,
 };
 
 /// Not exported by the 0.58 bindings; WM_MOUSELEAVE is the documented 0x02A3.
@@ -82,6 +89,7 @@ impl FontStore {
 static FONTS: Mutex<FontStore> = Mutex::new(FontStore(None));
 static DPI: AtomicU32 = AtomicU32::new(96);
 static SCROLL: AtomicI32 = AtomicI32::new(0);
+static LAST_COUNT: AtomicUsize = AtomicUsize::new(usize::MAX);
 static WINDOW: OnceLock<Arc<AtomicIsize>> = OnceLock::new();
 static TRAY_ICON: AtomicIsize = AtomicIsize::new(0);
 static TASKBAR_CREATED: OnceLock<u32> = OnceLock::new();
@@ -102,6 +110,18 @@ fn state() -> MutexGuard<'static, UiState> {
     UI_STATE.lock().unwrap_or_else(|error| error.into_inner())
 }
 
+pub fn is_window_active() -> bool {
+    let Some(window) = WINDOW.get() else {
+        return false;
+    };
+    let raw = window.load(Ordering::Relaxed);
+    if raw == 0 {
+        return false;
+    }
+    let hwnd = HWND(raw as *mut c_void);
+    unsafe { IsWindowVisible(hwnd).as_bool() && !IsIconic(hwnd).as_bool() }
+}
+
 pub fn post_refresh(window: isize) {
     if window == 0 {
         return;
@@ -116,7 +136,38 @@ pub fn post_refresh(window: isize) {
     }
 }
 
+struct SingleInstance(HANDLE);
+
+impl Drop for SingleInstance {
+    fn drop(&mut self) {
+        if !self.0.is_invalid() {
+            unsafe {
+                let _ = CloseHandle(self.0);
+            }
+        }
+    }
+}
+
 pub fn run() {
+    let _instance_guard = unsafe {
+        match CreateMutexW(None, false, w!("Local\\LangCaret_SingleInstance")) {
+            Ok(handle) => {
+                if GetLastError() == ERROR_ALREADY_EXISTS {
+                    let _ = CloseHandle(handle);
+                    MessageBoxW(
+                        None,
+                        w!("LangCaret is already running."),
+                        w!("LangCaret"),
+                        MB_OK | MB_ICONINFORMATION,
+                    );
+                    return;
+                }
+                Some(SingleInstance(handle))
+            }
+            Err(_) => None,
+        }
+    };
+
     let _ = app::AppCtx::open();
 
     unsafe {
@@ -131,8 +182,8 @@ pub fn run() {
         let mut frame = RECT {
             left: 0,
             top: 0,
-            right: (900.0 * factor) as i32,
-            bottom: (540.0 * factor) as i32,
+            right: (450.0 * factor) as i32,
+            bottom: (270.0 * factor) as i32,
         };
         let _ = AdjustWindowRectEx(&mut frame, WS_OVERLAPPEDWINDOW, false, WINDOW_EX_STYLE(0));
         let width = frame.right - frame.left;
@@ -206,12 +257,88 @@ fn point(lp: LPARAM) -> (i32, i32) {
     (x, y)
 }
 
+unsafe fn current_metrics() -> layout::Metrics {
+    let ctx = app::ctx();
+    let profiles = ctx.profiles();
+    let error = ctx.error().is_some();
+    let guard = fonts();
+    layout::measure(&profiles, guard.as_ref(), factor(), error)
+}
+
+unsafe fn frame_dimensions(client_w: i32, client_h: i32) -> (i32, i32) {
+    let mut frame = RECT {
+        left: 0,
+        top: 0,
+        right: client_w,
+        bottom: client_h,
+    };
+    let _ = AdjustWindowRectEx(&mut frame, WS_OVERLAPPEDWINDOW, false, WINDOW_EX_STYLE(0));
+    (frame.right - frame.left, frame.bottom - frame.top)
+}
+
+unsafe fn work_area_for(hwnd: HWND) -> RECT {
+    let monitor = MonitorFromWindow(hwnd, MONITOR_DEFAULTTONEAREST);
+    let mut info = MONITORINFO {
+        cbSize: size_of::<MONITORINFO>() as u32,
+        ..Default::default()
+    };
+    if GetMonitorInfoW(monitor, &mut info).as_bool() {
+        info.rcWork
+    } else {
+        RECT {
+            left: 0,
+            top: 0,
+            right: GetSystemMetrics(SM_CXSCREEN),
+            bottom: GetSystemMetrics(SM_CYSCREEN),
+        }
+    }
+}
+
+unsafe fn fit_window(hwnd: HWND, center: bool) {
+    let metrics = current_metrics();
+    let (pref_w, pref_h) = frame_dimensions(
+        metrics.preferred_client_width,
+        metrics.preferred_client_height,
+    );
+    let work = work_area_for(hwnd);
+    let max_w = (work.right - work.left).max(1);
+    let max_h = (work.bottom - work.top).max(1);
+    let width = pref_w.min(max_w);
+    let height = pref_h.min(max_h);
+    if center {
+        let x = work.left + ((max_w - width) / 2).max(0);
+        let y = work.top + ((max_h - height) / 2).max(0);
+        let _ = SetWindowPos(
+            hwnd,
+            HWND::default(),
+            x,
+            y,
+            width,
+            height,
+            SWP_NOZORDER | SWP_NOACTIVATE,
+        );
+    } else {
+        let _ = SetWindowPos(
+            hwnd,
+            HWND::default(),
+            0,
+            0,
+            width,
+            height,
+            SWP_NOMOVE | SWP_NOZORDER | SWP_NOACTIVATE,
+        );
+    }
+    LAST_COUNT.store(app::ctx().profile_count(), Ordering::Relaxed);
+}
+
 unsafe fn current_layout(hwnd: HWND) -> layout::Layout {
     let mut client = RECT::default();
     let _ = GetClientRect(hwnd, &mut client);
     let ctx = app::ctx();
+    let metrics = current_metrics();
     layout::compute(
         client,
+        metrics,
         factor(),
         ctx.profile_count(),
         ctx.error().is_some(),
@@ -226,7 +353,8 @@ unsafe fn hit_at(hwnd: HWND, x: i32, y: i32) -> Hit {
 unsafe fn clamp_scroll(hwnd: HWND) {
     let mut client = RECT::default();
     let _ = GetClientRect(hwnd, &mut client);
-    let limit = layout::max_scroll(client, factor(), app::ctx().profile_count());
+    let metrics = current_metrics();
+    let limit = layout::max_scroll(client, &metrics, factor(), app::ctx().profile_count());
     SCROLL.store(scroll().clamp(0, limit), Ordering::Relaxed);
 }
 
@@ -253,10 +381,17 @@ unsafe extern "system" fn wndproc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) 
         WM_GETMINMAXINFO => {
             let info = lp.0 as *mut MINMAXINFO;
             if !info.is_null() {
-                (*info).ptMinTrackSize = POINT {
-                    x: theme::scale(680, factor()),
-                    y: theme::scale(400, factor()),
-                };
+                if WINDOW.get().is_some() {
+                    let metrics = current_metrics();
+                    let (min_w, min_h) =
+                        frame_dimensions(metrics.min_client_width, metrics.min_client_height);
+                    (*info).ptMinTrackSize = POINT { x: min_w, y: min_h };
+                } else {
+                    (*info).ptMinTrackSize = POINT {
+                        x: theme::scale(360, factor()),
+                        y: theme::scale(220, factor()),
+                    };
+                }
             }
             LRESULT(0)
         }
@@ -315,7 +450,8 @@ unsafe extern "system" fn wndproc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) 
             let step = theme::scale(56, factor()) * delta / 120;
             let mut client = RECT::default();
             let _ = GetClientRect(hwnd, &mut client);
-            let limit = layout::max_scroll(client, factor(), app::ctx().profile_count());
+            let metrics = current_metrics();
+            let limit = layout::max_scroll(client, &metrics, factor(), app::ctx().profile_count());
             SCROLL.store((scroll() - step).clamp(0, limit), Ordering::Relaxed);
             paint::invalidate(hwnd);
             LRESULT(0)
@@ -354,12 +490,26 @@ unsafe extern "system" fn wndproc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) 
             on_command(hwnd, (wp.0 & 0xFFFF) as u16);
             LRESULT(0)
         }
+        WM_SETTINGCHANGE => {
+            let palette = theme::refresh();
+            theme::apply_window_theme(hwnd, palette.dark);
+            fonts().0 = Some(theme::Fonts::new(DPI.load(Ordering::Relaxed).max(96)));
+            fit_window(hwnd, false);
+            clamp_scroll(hwnd);
+            paint::invalidate(hwnd);
+            LRESULT(0)
+        }
         WM_DESTROY => {
             remove_tray(hwnd);
             PostQuitMessage(0);
             LRESULT(0)
         }
         n if n == WM_APP_REFRESH => {
+            let count = app::ctx().profile_count();
+            if LAST_COUNT.load(Ordering::Relaxed) != count {
+                fit_window(hwnd, false);
+            }
+            clamp_scroll(hwnd);
             paint::invalidate(hwnd);
             LRESULT(0)
         }
@@ -385,6 +535,8 @@ unsafe fn on_create(hwnd: HWND) {
     let dpi = GetDpiForWindow(hwnd).max(96);
     DPI.store(dpi, Ordering::Relaxed);
     fonts().0 = Some(theme::Fonts::new(dpi));
+    let palette = theme::refresh();
+    theme::apply_window_theme(hwnd, palette.dark);
 
     let window = WINDOW.get_or_init(|| Arc::new(AtomicIsize::new(0)));
     window.store(hwnd.0 as isize, Ordering::Relaxed);
@@ -413,6 +565,7 @@ unsafe fn on_create(hwnd: HWND) {
     crate::autostart::refresh_path();
     let ctx = app::ctx();
     ctx.start();
+    fit_window(hwnd, true);
     crate::watcher::spawn(ctx.clone(), window.clone());
 }
 
@@ -450,13 +603,12 @@ unsafe fn remove_tray(hwnd: HWND) {
 fn is_button(hit: Hit) -> bool {
     matches!(
         hit,
-        Hit::Rescan | Hit::Form(_) | Hit::Thickness(_) | Hit::Colour(_) | Hit::Start | Hit::Restore
+        Hit::Form(_) | Hit::Thickness(_) | Hit::Colour(_) | Hit::Start | Hit::Restore
     )
 }
 
 unsafe fn activate(hwnd: HWND, hit: Hit) {
     match hit {
-        Hit::Rescan => rescan(hwnd),
         Hit::Form(index) => open_form(hwnd, index),
         Hit::Thickness(index) => open_thickness(hwnd, index),
         Hit::Colour(index) => open_colour(hwnd, index),
@@ -473,6 +625,9 @@ unsafe fn rescan(hwnd: HWND) {
     } else {
         ctx.set_error(None);
         ctx.refresh_active();
+    }
+    if LAST_COUNT.load(Ordering::Relaxed) != ctx.profile_count() {
+        fit_window(hwnd, false);
     }
     clamp_scroll(hwnd);
 }
@@ -663,12 +818,14 @@ unsafe fn reveal_row(hwnd: HWND, row: usize) {
     } else if view.card.bottom > layout.list.bottom {
         offset += view.card.bottom - layout.list.bottom;
     }
+    let metrics = current_metrics();
     let limit = layout::max_scroll(
         {
             let mut client = RECT::default();
             let _ = GetClientRect(hwnd, &mut client);
             client
         },
+        &metrics,
         factor(),
         app::ctx().profile_count(),
     );
@@ -681,9 +838,7 @@ unsafe fn on_tray(hwnd: HWND, lp: LPARAM) {
         e if e == windows::Win32::UI::WindowsAndMessaging::WM_LBUTTONUP
             || e == windows::Win32::UI::WindowsAndMessaging::WM_LBUTTONDBLCLK =>
         {
-            let _ = ShowWindow(hwnd, SW_RESTORE);
-            let _ = SetForegroundWindow(hwnd);
-            paint::invalidate(hwnd);
+            show_window(hwnd);
         }
         e if e == windows::Win32::UI::WindowsAndMessaging::WM_RBUTTONUP => tray_menu(hwnd),
         _ => {}
@@ -709,13 +864,18 @@ unsafe fn tray_menu(hwnd: HWND) {
     let _ = PostMessageW(hwnd, WM_NULL, WPARAM(0), LPARAM(0));
 }
 
+unsafe fn show_window(hwnd: HWND) {
+    let palette = theme::refresh();
+    theme::apply_window_theme(hwnd, palette.dark);
+    rescan(hwnd);
+    let _ = ShowWindow(hwnd, SW_RESTORE);
+    let _ = SetForegroundWindow(hwnd);
+    paint::invalidate(hwnd);
+}
+
 unsafe fn on_command(hwnd: HWND, command: u16) {
     match command as usize {
-        CMD_SHOW => {
-            let _ = ShowWindow(hwnd, SW_RESTORE);
-            let _ = SetForegroundWindow(hwnd);
-            paint::invalidate(hwnd);
-        }
+        CMD_SHOW => show_window(hwnd),
         CMD_RESCAN => {
             rescan(hwnd);
             paint::invalidate(hwnd);
