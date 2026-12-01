@@ -16,6 +16,7 @@ use windows::Win32::System::Ole::{
     SafeArrayAccessData, SafeArrayDestroy, SafeArrayGetDim, SafeArrayGetLBound,
     SafeArrayGetUBound, SafeArrayUnaccessData,
 };
+use windows::Win32::System::Threading::GetCurrentProcessId;
 use windows::Win32::UI::Accessibility::{
     CUIAutomation, IUIAutomation, IUIAutomationTextPattern, IUIAutomationTextPattern2,
     IUIAutomationTextRange, UIA_TextPattern2Id, UIA_TextPatternId,
@@ -119,6 +120,11 @@ impl CaretTracker {
                 || foreground.0 as isize == own_hwnd
                 || IsIconic(foreground).as_bool()
             {
+                return None;
+            }
+            let mut fg_pid: u32 = 0;
+            GetWindowThreadProcessId(foreground, Some(&mut fg_pid));
+            if fg_pid == GetCurrentProcessId() {
                 return None;
             }
 

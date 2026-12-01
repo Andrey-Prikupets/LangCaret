@@ -704,7 +704,7 @@ unsafe fn show_compatibility(hwnd: HWND) {
         hwnd,
         w!("Some apps and Windows facilities do not expose the text caret position. In those cases, LangCaret shows a title-bar pill instead of the caret halo.\n\nProtected system overlays (such as the Windows Search bar) block third-party overlays, so neither the halo nor the pill can be shown there."),
         w!("Compatibility"),
-        MB_OK | MB_ICONINFORMATION,
+        MB_OK,
     );
 }
 
