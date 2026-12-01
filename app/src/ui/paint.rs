@@ -1,15 +1,15 @@
-use langcaret_core::{render, CursorStyle, LanguageProfile};
+use langcaret_core::{render, LanguageProfile};
 use windows::Win32::Foundation::{HWND, POINT, RECT};
 use windows::Win32::Graphics::Gdi::{
     BeginPaint, BitBlt, CreateCompatibleBitmap, CreateCompatibleDC, CreatePen, DeleteDC,
     DeleteObject, EndPaint, IntersectClipRect, InvalidateRect, LineTo, MoveToEx, RestoreDC, SaveDC,
-    SelectObject, DT_CENTER, DT_END_ELLIPSIS, DT_LEFT, DT_NOPREFIX, DT_RIGHT, DT_SINGLELINE,
-    DT_VCENTER, HDC, HGDIOBJ, PAINTSTRUCT, SRCCOPY,
+    SelectObject, DT_CENTER, DT_END_ELLIPSIS, DT_LEFT, DT_NOPREFIX, DT_SINGLELINE, DT_VCENTER, HDC,
+    HGDIOBJ, PAINTSTRUCT, SRCCOPY,
 };
 use windows::Win32::UI::WindowsAndMessaging::GetClientRect;
 
 use super::layout::{self, Hit, RowView};
-use super::theme::{self, card, fill, raster, rect, scale, text, Fonts, Palette, DT_UNDERLINE};
+use super::theme::{self, card, fill, raster, rect, scale, text, Fonts, Palette};
 use crate::app;
 use crate::ui;
 
@@ -61,6 +61,7 @@ unsafe fn draw(hdc: HDC, client: &RECT, hover: Hit, focus: Option<Hit>) {
     let active = ctx.active_tag();
     let error = ctx.error();
     let autostart = ctx.settings().autostart;
+
     let guard = ui::fonts();
     let Some(fonts) = guard.as_ref() else {
         return;
@@ -159,35 +160,12 @@ unsafe fn draw(hdc: HDC, client: &RECT, hover: Hit, focus: Option<Hit>) {
         DT_LEFT | DT_SINGLELINE | DT_VCENTER | DT_NOPREFIX,
     );
 
-    let restore_format = if hover == Hit::Restore {
-        DT_RIGHT | DT_SINGLELINE | DT_VCENTER | DT_UNDERLINE | DT_NOPREFIX
-    } else {
-        DT_RIGHT | DT_SINGLELINE | DT_VCENTER | DT_NOPREFIX
-    };
-    text(
-        hdc,
-        "Restore Windows caret",
-        layout.restore,
-        fonts.body,
-        palette.accent,
-        restore_format,
-    );
-
     if focus == Some(Hit::Start) {
         let area = RECT {
             left: layout.start_box.left - scale(5, factor),
             top: layout.start_box.top - scale(5, factor),
             right: layout.start_label.right + scale(2, factor),
             bottom: layout.start_box.bottom + scale(5, factor),
-        };
-        theme::outline(hdc, &area, scale(6, factor), palette.accent, 2);
-    }
-    if focus == Some(Hit::Restore) {
-        let area = RECT {
-            left: layout.restore.left - scale(4, factor),
-            top: layout.restore.top + scale(2, factor),
-            right: layout.restore.right + scale(2, factor),
-            bottom: layout.restore.bottom - scale(2, factor),
         };
         theme::outline(hdc, &area, scale(6, factor), palette.accent, 2);
     }
@@ -260,7 +238,7 @@ unsafe fn draw_row(
         palette.specimen,
         palette.border,
     );
-    let inset = scale(6, factor);
+    let inset = scale(4, factor);
     let image = render(&profile.style);
     raster(
         hdc,
@@ -272,11 +250,11 @@ unsafe fn draw_row(
             bottom: row.specimen.bottom - inset,
         },
         theme::color_of(&profile.style),
+        palette.specimen,
     );
 
     for (area, target) in [
-        (&row.form, Hit::Form(row.index)),
-        (&row.thickness, Hit::Thickness(row.index)),
+        (&row.radius, Hit::Radius(row.index)),
         (&row.colour, Hit::Colour(row.index)),
     ] {
         slot(
@@ -289,20 +267,10 @@ unsafe fn draw_row(
         );
     }
 
-    // The form button previews the caps as a miniature cursor, always thin so
-    // the shape stays legible.
-    let glyph_box = centre_square(&row.form, scale(18, factor));
-    let glyph = render(&CursorStyle::new(
-        2,
-        &profile.style.color,
-        profile.style.caps,
-    ));
-    raster(hdc, &glyph, glyph_box, theme::color_of(&profile.style));
-
     text(
         hdc,
-        &profile.style.thickness.to_string(),
-        row.thickness,
+        profile.style.radius.short_label(),
+        row.radius,
         fonts.strong,
         palette.body,
         DT_CENTER | DT_SINGLELINE | DT_VCENTER | DT_NOPREFIX,

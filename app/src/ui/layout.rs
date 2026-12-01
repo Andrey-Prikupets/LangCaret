@@ -7,11 +7,9 @@ use super::theme::{self, contains, rect, scale, Fonts};
 pub enum Hit {
     None,
     Row(usize),
-    Form(usize),
-    Thickness(usize),
+    Radius(usize),
     Colour(usize),
     Start,
-    Restore,
 }
 
 pub struct RowView {
@@ -21,8 +19,7 @@ pub struct RowView {
     pub name: RECT,
     pub sub: RECT,
     pub specimen: RECT,
-    pub form: RECT,
-    pub thickness: RECT,
+    pub radius: RECT,
     pub colour: RECT,
 }
 
@@ -40,7 +37,6 @@ pub struct Metrics {
     pub name_height: i32,
     pub sub_height: i32,
     pub start_label_width: i32,
-    pub restore_width: i32,
     pub min_client_width: i32,
     pub min_client_height: i32,
     pub preferred_client_width: i32,
@@ -55,12 +51,11 @@ pub struct Layout {
     pub rule: RECT,
     pub start_box: RECT,
     pub start_label: RECT,
-    pub restore: RECT,
 }
 
 const PAD: i32 = 20;
 const HEADER: i32 = 16;
-const FOOTER: i32 = 58;
+const FOOTER: i32 = 54;
 const ERROR: i32 = 34;
 const ROW: i32 = 60;
 const GAP: i32 = 8;
@@ -79,68 +74,57 @@ pub fn measure(
     let button_gap = scale(BUTTON_GAP, factor);
     let list_top = scale(HEADER, factor);
 
-    let (
-        name_h,
-        sub_h,
-        mono_h,
-        code_width,
-        max_text_w,
-        start_label_width,
-        restore_width,
-    ) = if let Some(fonts) = fonts {
-        unsafe {
-            let (_, name_h) = theme::measure_text("Ag", fonts.strong);
-            let (_, sub_h) = theme::measure_text("Ag", fonts.small);
-            let (_, mono_h) = theme::measure_text("EN-US", fonts.mono);
-            let code_width = profiles
-                .iter()
-                .map(|p| theme::measure_text(&p.tag.to_uppercase(), fonts.mono).0)
-                .max()
-                .unwrap_or(0)
-                .max(scale(42, factor));
-            let max_text_w = if profiles.is_empty() {
-                theme::measure_text("No keyboard layouts were found.", fonts.body).0
-            } else {
-                profiles
+    let (name_h, sub_h, mono_h, code_width, max_text_w, start_label_width) =
+        if let Some(fonts) = fonts {
+            unsafe {
+                let (_, name_h) = theme::measure_text("Ag", fonts.strong);
+                let (_, sub_h) = theme::measure_text("Ag", fonts.small);
+                let (_, mono_h) = theme::measure_text("EN-US", fonts.mono);
+                let code_width = profiles
                     .iter()
-                    .map(|p| {
-                        let name_w =
-                            theme::measure_text(&p.native_name, fonts.strong).0 + scale(22, factor);
-                        let sub_w = if p.english_name != p.native_name {
-                            theme::measure_text(&p.english_name, fonts.small).0
-                        } else {
-                            0
-                        };
-                        name_w.max(sub_w)
-                    })
+                    .map(|p| theme::measure_text(&p.tag.to_uppercase(), fonts.mono).0)
                     .max()
                     .unwrap_or(0)
-            };
-            let start_label_width =
-                theme::measure_text("Start with Windows", fonts.body).0 + scale(8, factor);
-            let restore_width =
-                theme::measure_text("Restore Windows caret", fonts.body).0 + scale(8, factor);
+                    .max(scale(42, factor));
+                let max_text_w = if profiles.is_empty() {
+                    theme::measure_text("No keyboard layouts were found.", fonts.body).0
+                } else {
+                    profiles
+                        .iter()
+                        .map(|p| {
+                            let name_w = theme::measure_text(&p.native_name, fonts.strong).0
+                                + scale(22, factor);
+                            let sub_w = if p.english_name != p.native_name {
+                                theme::measure_text(&p.english_name, fonts.small).0
+                            } else {
+                                0
+                            };
+                            name_w.max(sub_w)
+                        })
+                        .max()
+                        .unwrap_or(0)
+                };
+                let start_label_width =
+                    theme::measure_text("Start with Windows", fonts.body).0 + scale(8, factor);
+                (
+                    name_h.max(scale(18, factor)),
+                    sub_h.max(scale(14, factor)),
+                    mono_h.max(scale(16, factor)),
+                    code_width,
+                    max_text_w,
+                    start_label_width,
+                )
+            }
+        } else {
             (
-                name_h.max(scale(18, factor)),
-                sub_h.max(scale(14, factor)),
-                mono_h.max(scale(16, factor)),
-                code_width,
-                max_text_w,
-                start_label_width,
-                restore_width,
+                scale(20, factor),
+                scale(15, factor),
+                scale(18, factor),
+                scale(46, factor),
+                scale(160, factor),
+                scale(140, factor),
             )
-        }
-    } else {
-        (
-            scale(20, factor),
-            scale(15, factor),
-            scale(18, factor),
-            scale(46, factor),
-            scale(160, factor),
-            scale(140, factor),
-            scale(150, factor),
-        )
-    };
+        };
 
     let has_sub = profiles.iter().any(|p| p.english_name != p.native_name);
     let row_height = if has_sub {
@@ -152,7 +136,7 @@ pub fn measure(
     let specimen = (button + scale(10, factor))
         .min(row_height - scale(14, factor))
         .max(scale(SPECIMEN, factor));
-    let footer_height = (name_h + scale(38, factor)).max(scale(FOOTER, factor));
+    let footer_height = (name_h + scale(34, factor)).max(scale(FOOTER, factor));
     let error_height = (sub_h + scale(16, factor)).max(scale(ERROR, factor));
 
     let row_chrome_w = scale(16, factor)
@@ -161,15 +145,9 @@ pub fn measure(
         + scale(12, factor)
         + specimen
         + scale(12, factor)
-        + (button * 3 + button_gap * 2)
+        + (button * 2 + button_gap)
         + scale(14, factor);
-    let footer_min_w = pad
-        + scale(16, factor)
-        + scale(9, factor)
-        + start_label_width
-        + scale(20, factor)
-        + restore_width
-        + pad;
+    let footer_min_w = pad + scale(16, factor) + scale(9, factor) + start_label_width + pad;
 
     let preferred_client_width = (pad * 2 + row_chrome_w + max_text_w).max(footer_min_w);
     let rows_h = if profiles.is_empty() {
@@ -193,8 +171,7 @@ pub fn measure(
         name_height: name_h,
         sub_height: sub_h,
         start_label_width,
-        restore_width,
-        min_client_width: footer_min_w,
+        min_client_width: (pad * 2 + row_chrome_w + scale(110, factor)).max(footer_min_w),
         min_client_height: list_top + row_height + scale(8, factor) + footer_height,
         preferred_client_width,
         preferred_client_height,
@@ -242,7 +219,7 @@ pub fn compute(
 
     let row_height = metrics.row_height;
     let pitch = row_height + metrics.gap;
-    let width = (list.right - list.left).max(scale(260, factor));
+    let width = (list.right - list.left).max(scale(240, factor));
     let mut rows = Vec::with_capacity(count);
     for index in 0..count {
         let top = list.top + scale(4, factor) + index as i32 * pitch - scroll;
@@ -257,11 +234,10 @@ pub fn compute(
         let button = metrics.button;
         let button_gap = metrics.button_gap;
         let block_right = card.right - scale(14, factor);
-        let block_left = block_right - (button * 3 + button_gap * 2);
+        let block_left = block_right - (button * 2 + button_gap);
         let button_top = middle - button / 2;
-        let form = rect(block_left, button_top, button, button);
-        let thickness = rect(form.right + button_gap, button_top, button, button);
-        let colour = rect(thickness.right + button_gap, button_top, button, button);
+        let radius = rect(block_left, button_top, button, button);
+        let colour = rect(radius.right + button_gap, button_top, button, button);
 
         let size = metrics.specimen;
         let specimen = rect(
@@ -299,8 +275,7 @@ pub fn compute(
             name,
             sub,
             specimen,
-            form,
-            thickness,
+            radius,
             colour,
         });
     }
@@ -312,12 +287,6 @@ pub fn compute(
         left: start_box.right + scale(9, factor),
         top: footer_top + scale(6, factor),
         right: start_box.right + scale(9, factor) + metrics.start_label_width,
-        bottom: client.bottom - scale(6, factor),
-    };
-    let restore = RECT {
-        left: client.right - pad - metrics.restore_width,
-        top: footer_top + scale(6, factor),
-        right: client.right - pad,
         bottom: client.bottom - scale(6, factor),
     };
 
@@ -334,19 +303,16 @@ pub fn compute(
         },
         start_box,
         start_label,
-        restore,
     }
 }
 
 pub fn tab_order(layout: &Layout) -> Vec<Hit> {
     let mut order = Vec::new();
     for row in &layout.rows {
-        order.push(Hit::Form(row.index));
-        order.push(Hit::Thickness(row.index));
+        order.push(Hit::Radius(row.index));
         order.push(Hit::Colour(row.index));
     }
     order.push(Hit::Start);
-    order.push(Hit::Restore);
     order
 }
 
@@ -354,18 +320,12 @@ pub fn hit(layout: &Layout, x: i32, y: i32) -> Hit {
     if contains(&layout.start_box, x, y) || contains(&layout.start_label, x, y) {
         return Hit::Start;
     }
-    if contains(&layout.restore, x, y) {
-        return Hit::Restore;
-    }
     if !contains(&layout.list, x, y) {
         return Hit::None;
     }
     for row in &layout.rows {
-        if contains(&row.form, x, y) {
-            return Hit::Form(row.index);
-        }
-        if contains(&row.thickness, x, y) {
-            return Hit::Thickness(row.index);
+        if contains(&row.radius, x, y) {
+            return Hit::Radius(row.index);
         }
         if contains(&row.colour, x, y) {
             return Hit::Colour(row.index);
@@ -379,8 +339,7 @@ pub fn hit(layout: &Layout, x: i32, y: i32) -> Hit {
 
 pub fn anchor(layout: &Layout, hit: Hit) -> Option<RECT> {
     match hit {
-        Hit::Form(index) => layout.rows.get(index).map(|row| row.form),
-        Hit::Thickness(index) => layout.rows.get(index).map(|row| row.thickness),
+        Hit::Radius(index) => layout.rows.get(index).map(|row| row.radius),
         Hit::Colour(index) => layout.rows.get(index).map(|row| row.colour),
         _ => None,
     }

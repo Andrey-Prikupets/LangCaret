@@ -1,21 +1,20 @@
 # LangCaret
 
-LangCaret gives each of your Windows keyboard layouts its own blinking text caret, so the caret itself tells you which language is active as you type.
+LangCaret shows a subtle visual indicator for your active Windows keyboard layout right where you are typing — a soft, dissolving coloured halo around the text caret, or a compact title-bar pill when an app does not expose caret coordinates.
 
-It is a single native Win32 program written in Rust. The entire UI is drawn with GDI and follows your current Windows Light/Dark theme and accent colour.
+It is a single native Win32 program written in Rust. The entire UI is drawn with GDI and follows your current Windows Light/Dark theme, accent colour, and Text size accessibility settings.
 
 ## What it does
 
-- Runs as a system-tray app (with optional **Start with Windows** autostart) and polls the focused window's keyboard layout every 250 ms.
-- When the active layout changes, it updates Windows' system caret width (`SPI_SETCARETWIDTH`) and text cursor indicator colour to match that language's profile.
+- Runs as a single-instance system-tray app (with optional **Start with Windows** autostart) and polls the focused control's keyboard layout every 100 ms.
+- Draws a click-through, non-activating layered overlay (`UpdateLayeredWindow`):
+  - **Around the text caret** (via `GetGUIThreadInfo` for Win32 controls and Windows UI Automation `TextPattern` for Chrome, Edge, UWP, etc.): a soft radial-gradient circle with dissolving edges in the active language's colour.
+  - **Title-bar pill fallback**: when caret coordinates are unavailable (e.g., non-text windows or canvas editors), displays a compact rounded pill at the top-center of the active window with the language's colour dot and code.
 - Lists your enabled Windows keyboard layouts (`HKCU\Keyboard Layout\Preload`), automatically rescanning while the window is open (and on reopen, `F5`, or from the tray menu).
-- Each language row shows a live caret preview and three controls:
-  - **Shape**: `stick`, `stick + top cap`, `stick + bottom cap`, `stick + both caps`
-  - **Thickness**: `2`, `4`, or `6` px
+- Each language row shows a live halo preview and two controls:
+  - **Radius**: `Small` (`S`), `Medium` (`M`), or `Large` (`L`)
   - **Colour**: standard Windows colour picker (`ChooseColorW`)
-- Newly detected layouts receive a suggested style automatically; the active layout is highlighted and marked with a star.
-- **Restore Windows caret** (in the footer and tray menu) restores the caret settings Windows had before LangCaret modified them.
-- Follows Windows Light/Dark mode (`AppsUseLightTheme`), Windows accent colour (`DWM\AccentColor`), and updates the window title bar (`DWMWA_USE_IMMERSIVE_DARK_MODE`) live on `WM_SETTINGCHANGE`.
+- Dynamically sizes the window to fit all enabled languages and respects Windows DPI + **Text size** (`TextScaleFactor`), Light/Dark mode (`AppsUseLightTheme`), and accent colour (`DWM\AccentColor`).
 
 Settings are stored in `%APPDATA%\LangCaret\settings.json`.  
 The optional sign-in entry is written to `HKCU\Software\Microsoft\Windows\CurrentVersion\Run` under `LangCaret` (launching with `--minimized`), and the tray icon automatically re-registers if Explorer restarts.

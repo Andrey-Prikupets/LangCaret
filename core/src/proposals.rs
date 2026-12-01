@@ -1,29 +1,14 @@
 use crate::languages::DetectedLanguage;
-use crate::style::{Caps, CursorStyle, THICKNESS_STEPS};
+use crate::style::{CursorStyle, HaloRadius};
 
-/// Ink for the first language, then one colour per additional language so the
-/// cursor changes both weight and colour when the user switches.
+/// Distinct colours cycled across detected languages.
 pub const PALETTE: &[&str] = &[
-    "#101822", "#2F6FED", "#0E7490", "#B45309", "#9F1239", "#4D7C0F", "#7C3AED", "#BE185D",
+    "#2F6FED", "#0E7490", "#B45309", "#9F1239", "#4D7C0F", "#7C3AED", "#BE185D", "#101822",
 ];
 
-/// Later languages cycle through the capped forms so the marks never repeat on
-/// the two cursors the user is most likely to compare.
-pub const CAPS_CYCLE: [Caps; 3] = [Caps::Both, Caps::Top, Caps::Bottom];
-
-/// The proposal for the language at `index` in the detected list. The three
-/// weights the GUI offers are handed out in order (so the second language is
-/// twice as thick as the first), then cycled; the colour and the form move on
-/// as well so no two neighbouring cursors look alike.
 pub fn propose_for(index: usize) -> CursorStyle {
-    let thickness = THICKNESS_STEPS[index % THICKNESS_STEPS.len()];
     let color = PALETTE[index % PALETTE.len()];
-    let caps = if index == 0 {
-        Caps::None
-    } else {
-        CAPS_CYCLE[(index - 1) % CAPS_CYCLE.len()]
-    };
-    CursorStyle::new(thickness, color, caps)
+    CursorStyle::new(HaloRadius::Medium, color)
 }
 
 pub fn propose_all(detected: &[DetectedLanguage]) -> Vec<(String, CursorStyle)> {
@@ -34,8 +19,6 @@ pub fn propose_all(detected: &[DetectedLanguage]) -> Vec<(String, CursorStyle)> 
         .collect()
 }
 
-/// A short natural sentence for the suggestion banner, e.g.
-/// "Thin black for EN, bold blue for ES."
 pub fn headline(styled: &[(String, CursorStyle)]) -> String {
     if styled.is_empty() {
         return "No languages detected yet.".to_string();
@@ -48,11 +31,7 @@ pub fn headline(styled: &[(String, CursorStyle)]) -> String {
 }
 
 fn describe(style: &CursorStyle) -> String {
-    let weight = match style.thickness {
-        0..=2 => "thin",
-        3..=4 => "medium",
-        _ => "thick",
-    };
+    let size = style.radius.label().to_ascii_lowercase();
     let colour = match style.color.to_ascii_uppercase().as_str() {
         "#101822" => "black",
         "#2F6FED" => "blue",
@@ -64,7 +43,7 @@ fn describe(style: &CursorStyle) -> String {
         "#BE185D" => "pink",
         _ => "custom",
     };
-    format!("{weight} {colour}")
+    format!("{size} {colour}")
 }
 
 fn short_code(tag: &str) -> String {
@@ -99,58 +78,19 @@ mod tests {
     }
 
     #[test]
-    fn first_language_is_a_plain_black_stick() {
-        let style = propose_for(0);
-        assert_eq!(style.thickness, 2);
-        assert_eq!(style.color, "#101822");
-        assert_eq!(style.caps, Caps::None);
+    fn each_language_gets_a_distinct_colour() {
+        let langs = detected(&[("en-US", "0409"), ("es-ES", "0c0a"), ("ru-RU", "0419")]);
+        let proposed = propose_all(&langs);
+        assert_eq!(proposed[0].1.color, PALETTE[0]);
+        assert_eq!(proposed[1].1.color, PALETTE[1]);
+        assert_eq!(proposed[2].1.color, PALETTE[2]);
+        assert!(proposed.iter().all(|(_, s)| s.radius == HaloRadius::Medium));
     }
 
     #[test]
-    fn second_language_is_twice_as_thick_blue_with_both_caps() {
-        let first = propose_for(0);
-        let second = propose_for(1);
-        assert_eq!(second.thickness, first.thickness * 2);
-        assert_eq!(second.color, "#2F6FED");
-        assert_eq!(second.caps, Caps::Both);
-    }
-
-    #[test]
-    fn thickness_cycles_through_the_three_gui_steps() {
-        let widths: Vec<u8> = (0..9).map(|i| propose_for(i).thickness).collect();
-        assert_eq!(widths, [2, 4, 6, 2, 4, 6, 2, 4, 6]);
-        assert!(widths.iter().all(|w| THICKNESS_STEPS.contains(w)));
-    }
-
-    #[test]
-    fn caps_cycle_starts_with_both_and_wraps_after_three_languages() {
-        let caps: Vec<Caps> = (1..5).map(|i| propose_for(i).caps).collect();
-        assert_eq!(caps, [Caps::Both, Caps::Top, Caps::Bottom, Caps::Both]);
-    }
-
-    #[test]
-    fn neighbouring_languages_never_look_alike() {
-        for i in 1..16 {
-            let a = propose_for(i);
-            let b = propose_for(i + 1);
-            assert!(a != b, "languages {i} and {} must differ", i + 1);
-        }
-    }
-
-    #[test]
-    fn proposals_follow_the_detected_order() {
-        let list = detected(&[("en-US", "00000409"), ("es-ES", "00000c0a")]);
-        let proposals = propose_all(&list);
-        assert_eq!(proposals[0].0, "en-US");
-        assert_eq!(proposals[1].1.color, "#2F6FED");
-        assert_eq!(
-            headline(&proposals),
-            "Thin black for EN, medium blue for ES."
-        );
-    }
-
-    #[test]
-    fn headline_of_nothing_is_stated_plainly() {
-        assert_eq!(headline(&[]), "No languages detected yet.");
+    fn headline_formats_nicely() {
+        let langs = detected(&[("en-US", "0409"), ("es-ES", "0c0a")]);
+        let proposed = propose_all(&langs);
+        assert_eq!(headline(&proposed), "Medium blue for EN, medium teal for ES.");
     }
 }

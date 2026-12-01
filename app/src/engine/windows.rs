@@ -1,37 +1,39 @@
 use std::ffi::c_void;
-use std::sync::Mutex;
+use std::mem::size_of;
+use std::ptr::null_mut;
 
-use langcaret_core::{caret, CursorStyle, DetectedLanguage};
+use langcaret_core::DetectedLanguage;
+use windows::core::{s, w};
+use windows::Win32::Foundation::{FreeLibrary, HWND, POINT, RECT};
+use windows::Win32::Graphics::Gdi::{
+    ClientToScreen, GetMonitorInfoW, MonitorFromWindow, MONITORINFO, MONITOR_DEFAULTTONEAREST,
+};
+use windows::Win32::System::Com::{
+    CoCreateInstance, CoInitializeEx, CLSCTX_INPROC_SERVER, COINIT_APARTMENTTHREADED,
+};
+use windows::Win32::System::LibraryLoader::{GetProcAddress, LoadLibraryW};
+use windows::Win32::System::Ole::{
+    SafeArrayAccessData, SafeArrayDestroy, SafeArrayGetDim, SafeArrayGetLBound,
+    SafeArrayGetUBound, SafeArrayUnaccessData,
+};
+use windows::Win32::System::Variant::SAFEARRAY;
+use windows::Win32::UI::Accessibility::{
+    CUIAutomation, IUIAutomation, IUIAutomationTextPattern, IUIAutomationTextPattern2,
+    IUIAutomationTextRange, UIA_TextPattern2Id, UIA_TextPatternId,
+};
 use windows::Win32::UI::Input::KeyboardAndMouse::GetKeyboardLayout;
 use windows::Win32::UI::WindowsAndMessaging::{
-    GetForegroundWindow, GetWindowThreadProcessId, SystemParametersInfoW,
-    SYSTEM_PARAMETERS_INFO_UPDATE_FLAGS, SPI_GETCARETWIDTH, SPI_SETCARETWIDTH, SPIF_SENDCHANGE,
-    SPIF_UPDATEINIFILE,
+    GetForegroundWindow, GetGUIThreadInfo, GetWindowRect, GetWindowThreadProcessId, IsIconic,
+    GUITHREADINFO,
 };
 use winreg::enums::{HKEY_CURRENT_USER, KEY_READ};
 use winreg::types::FromRegValue;
 use winreg::RegKey;
 
-const INDICATOR_KEY: &str = r"Software\Microsoft\Accessibility\CursorIndicator";
-const INDICATOR_COLOUR: &str = "IndicatorColor";
-const ACCESSIBILITY_KEY: &str = r"Software\Microsoft\Windows NT\CurrentVersion\Accessibility";
-const CONFIGURATION: &str = "Configuration";
-const INDICATOR_AT: &str = "cursorindicator";
-
-/// What Windows carried before LangCaret touched it, so `restore_defaults` can
-/// hand the user's own caret settings back.
-#[derive(Clone)]
-struct Snapshot {
-    caret_width: u32,
-    indicator_colour: Option<u32>,
-    configuration: Option<String>,
-}
-
-static ORIGINAL: Mutex<Option<Snapshot>> = Mutex::new(None);
-
-#[allow(dead_code)]
-pub fn supported() -> bool {
-    true
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum IndicatorAnchor {
+    Caret { x: i32, y: i32 },
+    TitleBar(RECT),
 }
 
 /// HKCU\Keyboard Layout\Preload holds one value per enabled input language,
@@ -65,149 +67,225 @@ pub fn enabled_languages() -> Result<Vec<DetectedLanguage>, String> {
     }
 }
 
-/// The layout of the window the user is typing into, which is what Windows
-/// itself switches on Win+Space.
+/// The layout of the focused control/window, which is what Windows switches on Win+Space.
 pub fn active_language() -> Option<String> {
     unsafe {
-        let foreground = GetForegroundWindow();
-        if foreground.0.is_null() {
+        let mut gui = GUITHREADINFO {
+            cbSize: size_of::<GUITHREADINFO>() as u32,
+            ..Default::default()
+        };
+        let target = if GetGUIThreadInfo(0, &mut gui).is_ok() && !gui.hwndFocus.0.is_null() {
+            gui.hwndFocus
+        } else {
+            GetForegroundWindow()
+        };
+        if target.0.is_null() {
             return None;
         }
-        let thread = GetWindowThreadProcessId(foreground, None);
+        let thread = GetWindowThreadProcessId(target, None);
         let layout = GetKeyboardLayout(thread);
         let langid = (layout.0 as usize as u32) & 0xFFFF;
         langcaret_core::describe_layout(&format!("{langid:08x}")).map(|language| language.tag)
     }
 }
 
-/// Applies a language's style to the blinking text caret. The caret is drawn by
-/// each application from the system caret width, so thickness is a system
-/// setting (`SPI_SETCARETWIDTH`, delivered to running apps as WM_SETTINGCHANGE).
-/// The caret's own stroke colour belongs to the application and cannot be set
-/// from outside it; the colour goes to the text cursor indicator, the coloured
-/// marks Windows paints at the caret's ends.
-pub fn install(style: &CursorStyle) -> Result<(), String> {
-    remember_original();
-    let style = style.normalized();
-    set_caret_width(caret::caret_width(&style))?;
-    apply_indicator(&style)
+pub struct CaretTracker {
+    uia: Option<IUIAutomation>,
 }
 
-/// Puts the caret width, the indicator colour and the accessibility list back
-/// the way they were before the first install.
-pub fn restore_defaults() -> Result<(), String> {
-    let original = ORIGINAL
-        .lock()
-        .unwrap_or_else(|error| error.into_inner())
-        .clone();
-    let Some(original) = original else {
-        return Ok(());
+impl CaretTracker {
+    pub fn new() -> Self {
+        unsafe {
+            let _ = CoInitializeEx(None, COINIT_APARTMENTTHREADED);
+            let uia = CoCreateInstance(&CUIAutomation, None, CLSCTX_INPROC_SERVER).ok();
+            Self { uia }
+        }
+    }
+
+    /// Returns the active caret screen coordinates if available (via Win32
+    /// `GetGUIThreadInfo` or UI Automation `TextPattern`), otherwise the
+    /// foreground window's title-bar bounds for the fallback pill.
+    pub fn locate(&self, own_hwnd: isize) -> Option<IndicatorAnchor> {
+        unsafe {
+            let foreground = GetForegroundWindow();
+            if foreground.0.is_null()
+                || foreground.0 as isize == own_hwnd
+                || IsIconic(foreground).as_bool()
+            {
+                return None;
+            }
+
+            let bounds = window_bounds(foreground)?;
+            if is_fullscreen(foreground, &bounds) {
+                return None;
+            }
+
+            if let Some((x, y)) = win32_caret() {
+                return Some(IndicatorAnchor::Caret { x, y });
+            }
+
+            if let Some((x, y)) = self.uia_caret() {
+                return Some(IndicatorAnchor::Caret { x, y });
+            }
+
+            Some(IndicatorAnchor::TitleBar(bounds))
+        }
+    }
+
+    unsafe fn uia_caret(&self) -> Option<(i32, i32)> {
+        let uia = self.uia.as_ref()?;
+        let element = uia.GetFocusedElement().ok()?;
+
+        if let Ok(pattern2) = element.GetCurrentPatternAs::<IUIAutomationTextPattern2>(UIA_TextPattern2Id) {
+            let mut active = windows::Win32::Foundation::BOOL(0);
+            if let Ok(range) = pattern2.GetCaretRange(&mut active) {
+                if let Some([left, top, width, height]) = first_bounding_rect(&range) {
+                    return Some((
+                        (left + width / 2.0).round() as i32,
+                        (top + height / 2.0).round() as i32,
+                    ));
+                }
+            }
+        }
+
+        if let Ok(pattern) = element.GetCurrentPatternAs::<IUIAutomationTextPattern>(UIA_TextPatternId) {
+            if let Ok(selection) = pattern.GetSelection() {
+                if selection.Length().unwrap_or(0) > 0 {
+                    if let Ok(range) = selection.GetElement(0) {
+                        if let Some([left, top, _width, height]) = first_bounding_rect(&range) {
+                            return Some((
+                                left.round() as i32,
+                                (top + height / 2.0).round() as i32,
+                            ));
+                        }
+                    }
+                }
+            }
+        }
+
+        None
+    }
+}
+
+unsafe fn win32_caret() -> Option<(i32, i32)> {
+    let mut gui = GUITHREADINFO {
+        cbSize: size_of::<GUITHREADINFO>() as u32,
+        ..Default::default()
     };
+    if GetGUIThreadInfo(0, &mut gui).is_err() || gui.hwndCaret.0.is_null() {
+        return None;
+    }
+    if gui.rcCaret.right <= gui.rcCaret.left && gui.rcCaret.bottom <= gui.rcCaret.top {
+        return None;
+    }
+    let mut top_left = POINT {
+        x: gui.rcCaret.left,
+        y: gui.rcCaret.top,
+    };
+    let mut bottom_right = POINT {
+        x: gui.rcCaret.right,
+        y: gui.rcCaret.bottom,
+    };
+    if !ClientToScreen(gui.hwndCaret, &mut top_left).as_bool()
+        || !ClientToScreen(gui.hwndCaret, &mut bottom_right).as_bool()
+    {
+        return None;
+    }
+    Some((
+        (top_left.x + bottom_right.x) / 2,
+        (top_left.y + bottom_right.y) / 2,
+    ))
+}
 
-    set_caret_width(original.caret_width)?;
+unsafe fn first_bounding_rect(range: &IUIAutomationTextRange) -> Option<[f64; 4]> {
+    let array: *mut SAFEARRAY = range.GetBoundingRectangles().ok()?;
+    if array.is_null() {
+        return None;
+    }
 
-    let key = indicator_key()?;
-    match original.indicator_colour {
-        Some(colour) => key
-            .set_value(INDICATOR_COLOUR, &colour)
-            .map_err(|error| format!("could not write {INDICATOR_COLOUR}: {error}"))?,
-        None => {
-            let _ = key.delete_value(INDICATOR_COLOUR);
+    struct SafeArrayGuard(*mut SAFEARRAY);
+    impl Drop for SafeArrayGuard {
+        fn drop(&mut self) {
+            unsafe {
+                let _ = SafeArrayDestroy(self.0);
+            }
         }
     }
-    if read_configuration().as_deref() != original.configuration.as_deref() {
-        write_configuration(original.configuration.as_deref())?;
+    let _guard = SafeArrayGuard(array);
+
+    if SafeArrayGetDim(array) != 1 {
+        return None;
+    }
+    let lower = SafeArrayGetLBound(array, 1).ok()?;
+    let upper = SafeArrayGetUBound(array, 1).ok()?;
+    if upper < lower {
+        return None;
+    }
+    let count = (upper - lower + 1) as usize;
+    if count < 4 {
+        return None;
     }
 
-    *ORIGINAL.lock().unwrap_or_else(|error| error.into_inner()) = None;
-    Ok(())
+    let mut data: *mut c_void = null_mut();
+    SafeArrayAccessData(array, &mut data).ok()?;
+    let result = if data.is_null() {
+        None
+    } else {
+        let slice = std::slice::from_raw_parts(data as *const f64, count);
+        let rect = [slice[0], slice[1], slice[2], slice[3]];
+        if rect[2] >= 0.0 && rect[3] > 0.0 {
+            Some(rect)
+        } else {
+            None
+        }
+    };
+    let _ = SafeArrayUnaccessData(array);
+    result
 }
 
-fn remember_original() {
-    let mut slot = ORIGINAL.lock().unwrap_or_else(|error| error.into_inner());
-    if slot.is_none() {
-        *slot = Some(Snapshot {
-            caret_width: system_caret_width(),
-            indicator_colour: read_indicator_colour(),
-            configuration: read_configuration(),
-        });
-    }
-}
+unsafe fn window_bounds(hwnd: HWND) -> Option<RECT> {
+    type DwmGetWindowAttributeFn =
+        unsafe extern "system" fn(HWND, u32, *mut c_void, u32) -> i32;
 
-fn apply_indicator(style: &CursorStyle) -> Result<(), String> {
-    let key = indicator_key()?;
-    key.set_value(INDICATOR_COLOUR, &caret::indicator_color(style))
-        .map_err(|error| format!("could not write {INDICATOR_COLOUR}: {error}"))?;
-
-    // Windows only paints the indicator when its accessibility list names it.
-    // That list is read at sign-in, so the marks appear after the next one.
-    let current = read_configuration();
-    let wanted = caret::configuration_with(current.as_deref(), INDICATOR_AT, true);
-    if current.as_deref() != Some(wanted.as_str()) {
-        write_configuration(Some(&wanted))?;
-    }
-    Ok(())
-}
-
-fn system_caret_width() -> u32 {
-    let mut width: u32 = 0;
-    unsafe {
-        let _ = SystemParametersInfoW(
-            SPI_GETCARETWIDTH,
-            0,
-            Some(&mut width as *mut u32 as *mut c_void),
-            SYSTEM_PARAMETERS_INFO_UPDATE_FLAGS(0),
-        );
-    }
-    width.max(caret::MIN_CARET_WIDTH)
-}
-
-fn set_caret_width(width: u32) -> Result<(), String> {
-    unsafe {
-        SystemParametersInfoW(
-            SPI_SETCARETWIDTH,
-            0,
-            Some(width as usize as *mut c_void),
-            SPIF_UPDATEINIFILE | SPIF_SENDCHANGE,
-        )
-        .map_err(|error| format!("SystemParametersInfo(SPI_SETCARETWIDTH) failed: {error}"))
-    }
-}
-
-fn indicator_key() -> Result<RegKey, String> {
-    RegKey::predef(HKEY_CURRENT_USER)
-        .create_subkey(INDICATOR_KEY)
-        .map(|(key, _)| key)
-        .map_err(|error| format!("could not open HKCU\\{INDICATOR_KEY}: {error}"))
-}
-
-fn read_indicator_colour() -> Option<u32> {
-    RegKey::predef(HKEY_CURRENT_USER)
-        .open_subkey_with_flags(INDICATOR_KEY, KEY_READ)
-        .ok()?
-        .get_value(INDICATOR_COLOUR)
-        .ok()
-}
-
-fn read_configuration() -> Option<String> {
-    RegKey::predef(HKEY_CURRENT_USER)
-        .open_subkey_with_flags(ACCESSIBILITY_KEY, KEY_READ)
-        .ok()?
-        .get_value(CONFIGURATION)
-        .ok()
-}
-
-fn write_configuration(value: Option<&str>) -> Result<(), String> {
-    let (key, _) = RegKey::predef(HKEY_CURRENT_USER)
-        .create_subkey(ACCESSIBILITY_KEY)
-        .map_err(|error| format!("could not open HKCU\\{ACCESSIBILITY_KEY}: {error}"))?;
-    match value {
-        Some(text) => key
-            .set_value(CONFIGURATION, &text.to_string())
-            .map_err(|error| format!("could not write {CONFIGURATION}: {error}")),
-        None => {
-            let _ = key.delete_value(CONFIGURATION);
-            Ok(())
+    if let Ok(module) = LoadLibraryW(w!("dwmapi.dll")) {
+        let mut rect = RECT::default();
+        let ok = if let Some(proc) = GetProcAddress(module, s!("DwmGetWindowAttribute")) {
+            let get_attr: DwmGetWindowAttributeFn = std::mem::transmute(proc);
+            // DWMWA_EXTENDED_FRAME_BOUNDS = 9
+            get_attr(
+                hwnd,
+                9,
+                &mut rect as *mut RECT as *mut c_void,
+                size_of::<RECT>() as u32,
+            ) >= 0
+        } else {
+            false
+        };
+        let _ = FreeLibrary(module);
+        if ok && rect.right > rect.left && rect.bottom > rect.top {
+            return Some(rect);
         }
     }
+
+    let mut rect = RECT::default();
+    if GetWindowRect(hwnd, &mut rect).is_ok() && rect.right > rect.left && rect.bottom > rect.top {
+        Some(rect)
+    } else {
+        None
+    }
+}
+
+unsafe fn is_fullscreen(hwnd: HWND, rect: &RECT) -> bool {
+    let monitor = MonitorFromWindow(hwnd, MONITOR_DEFAULTTONEAREST);
+    let mut info = MONITORINFO {
+        cbSize: size_of::<MONITORINFO>() as u32,
+        ..Default::default()
+    };
+    if !GetMonitorInfoW(monitor, &mut info).as_bool() {
+        return false;
+    }
+    rect.left <= info.rcMonitor.left
+        && rect.top <= info.rcMonitor.top
+        && rect.right >= info.rcMonitor.right
+        && rect.bottom >= info.rcMonitor.bottom
 }

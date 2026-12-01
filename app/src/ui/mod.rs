@@ -1,5 +1,6 @@
 mod icon;
 mod layout;
+pub mod overlay;
 mod paint;
 mod popup;
 mod theme;
@@ -9,8 +10,7 @@ use std::mem::size_of;
 use std::sync::atomic::{AtomicI32, AtomicIsize, AtomicU32, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard, OnceLock};
 
-use langcaret_core::style::Caps;
-use langcaret_core::{CursorStyle, THICKNESS_STEPS};
+use langcaret_core::{CursorStyle, HaloRadius};
 use windows::core::{w, PCWSTR};
 use windows::Win32::Foundation::{
     CloseHandle, GetLastError, COLORREF, ERROR_ALREADY_EXISTS, HANDLE, HINSTANCE, HWND, LPARAM,
@@ -56,11 +56,11 @@ use crate::ui::layout::Hit;
 
 const WM_APP_REFRESH: u32 = WM_APP + 1;
 const WM_APP_TRAY: u32 = WM_APP + 2;
+const WM_APP_OVERLAY: u32 = WM_APP + 3;
 const TRAY_ID: u32 = 1;
 const CMD_SHOW: usize = 1;
 const CMD_RESCAN: usize = 2;
-const CMD_RESTORE: usize = 3;
-const CMD_QUIT: usize = 4;
+const CMD_QUIT: usize = 3;
 
 struct UiState {
     hover: Hit,
@@ -122,6 +122,10 @@ pub fn is_window_active() -> bool {
     unsafe { IsWindowVisible(hwnd).as_bool() && !IsIconic(hwnd).as_bool() }
 }
 
+pub fn is_dark_theme() -> bool {
+    theme::current().dark
+}
+
 pub fn post_refresh(window: isize) {
     if window == 0 {
         return;
@@ -130,6 +134,20 @@ pub fn post_refresh(window: isize) {
         let _ = PostMessageW(
             HWND(window as *mut c_void),
             WM_APP_REFRESH,
+            WPARAM(0),
+            LPARAM(0),
+        );
+    }
+}
+
+pub fn post_overlay(window: isize) {
+    if window == 0 {
+        return;
+    }
+    unsafe {
+        let _ = PostMessageW(
+            HWND(window as *mut c_void),
+            WM_APP_OVERLAY,
             WPARAM(0),
             LPARAM(0),
         );
@@ -177,6 +195,8 @@ pub fn run() {
 
         register(instance);
         popup::register(instance);
+        overlay::register(instance);
+        overlay::create(instance);
 
         let factor = GetDpiForSystem() as f32 / 96.0;
         let mut frame = RECT {
@@ -517,6 +537,10 @@ unsafe extern "system" fn wndproc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) 
             on_tray(hwnd, lp);
             LRESULT(0)
         }
+        n if n == WM_APP_OVERLAY => {
+            overlay::apply();
+            LRESULT(0)
+        }
         // Explorer restarts after a crash or an update and forgets every tray
         // icon; this is the documented way to put ours back.
         n if Some(n) == TASKBAR_CREATED.get().copied() => {
@@ -601,19 +625,14 @@ unsafe fn remove_tray(hwnd: HWND) {
 }
 
 fn is_button(hit: Hit) -> bool {
-    matches!(
-        hit,
-        Hit::Form(_) | Hit::Thickness(_) | Hit::Colour(_) | Hit::Start | Hit::Restore
-    )
+    matches!(hit, Hit::Radius(_) | Hit::Colour(_) | Hit::Start)
 }
 
 unsafe fn activate(hwnd: HWND, hit: Hit) {
     match hit {
-        Hit::Form(index) => open_form(hwnd, index),
-        Hit::Thickness(index) => open_thickness(hwnd, index),
+        Hit::Radius(index) => open_radius(hwnd, index),
         Hit::Colour(index) => open_colour(hwnd, index),
         Hit::Start => toggle_autostart(hwnd),
-        Hit::Restore => restore(hwnd),
         Hit::Row(_) | Hit::None => {}
     }
 }
@@ -624,17 +643,12 @@ unsafe fn rescan(hwnd: HWND) {
         ctx.set_error(Some(error));
     } else {
         ctx.set_error(None);
-        ctx.refresh_active();
+        let _ = ctx.refresh_active();
     }
     if LAST_COUNT.load(Ordering::Relaxed) != ctx.profile_count() {
         fit_window(hwnd, false);
     }
     clamp_scroll(hwnd);
-}
-
-unsafe fn restore(hwnd: HWND) {
-    app::ctx().restore_defaults();
-    paint::invalidate(hwnd);
 }
 
 unsafe fn toggle_autostart(hwnd: HWND) {
@@ -647,51 +661,24 @@ unsafe fn toggle_autostart(hwnd: HWND) {
     paint::invalidate(hwnd);
 }
 
-unsafe fn open_form(hwnd: HWND, index: usize) {
+unsafe fn open_radius(hwnd: HWND, index: usize) {
     let ctx = app::ctx();
     let Some(profile) = ctx.profiles().get(index).cloned() else {
         return;
     };
-    let Some(anchor) = anchor_of(hwnd, Hit::Form(index)) else {
+    let Some(anchor) = anchor_of(hwnd, Hit::Radius(index)) else {
         return;
     };
-    let choices = Caps::ALL
+    let choices = HaloRadius::ALL
         .iter()
-        .map(|caps| {
-            let style = CursorStyle::new(profile.style.thickness, &profile.style.color, *caps);
-            popup::Choice::cursor(style, caps.label(), profile.style.caps == *caps)
-        })
-        .collect();
-    if let Some(choice) = popup::choose(hwnd, anchor, 2, choices) {
-        let mut style = profile.style.clone();
-        style.caps = Caps::ALL[choice];
-        update_style(&profile.tag, &style);
-    }
-    let _ = SetFocus(hwnd);
-}
-
-unsafe fn open_thickness(hwnd: HWND, index: usize) {
-    let ctx = app::ctx();
-    let Some(profile) = ctx.profiles().get(index).cloned() else {
-        return;
-    };
-    let Some(anchor) = anchor_of(hwnd, Hit::Thickness(index)) else {
-        return;
-    };
-    let choices = THICKNESS_STEPS
-        .iter()
-        .map(|step| {
-            let style = CursorStyle::new(*step, &profile.style.color, profile.style.caps);
-            popup::Choice::cursor(
-                style,
-                format!("{step} px"),
-                profile.style.thickness == *step,
-            )
+        .map(|radius| {
+            let style = CursorStyle::new(*radius, &profile.style.color);
+            popup::Choice::cursor(style, radius.label(), profile.style.radius == *radius)
         })
         .collect();
     if let Some(choice) = popup::choose(hwnd, anchor, 3, choices) {
         let mut style = profile.style.clone();
-        style.thickness = THICKNESS_STEPS[choice];
+        style.radius = HaloRadius::ALL[choice];
         update_style(&profile.tag, &style);
     }
     let _ = SetFocus(hwnd);
@@ -717,14 +704,13 @@ unsafe fn open_colour(hwnd: HWND, index: usize) {
     }
     let value = dialog.rgbResult.0;
     let style = CursorStyle::new(
-        profile.style.thickness,
+        profile.style.radius,
         &format!(
             "#{:02X}{:02X}{:02X}",
             value & 0xFF,
             (value >> 8) & 0xFF,
             (value >> 16) & 0xFF
         ),
-        profile.style.caps,
     );
     update_style(&profile.tag, &style);
 }
@@ -780,7 +766,7 @@ unsafe fn on_key(hwnd: HWND, key: VIRTUAL_KEY) {
             } else {
                 row.saturating_sub(1)
             };
-            set_focus(Some(Hit::Form(row)));
+            set_focus(Some(Hit::Radius(row)));
             reveal_row(hwnd, row);
         }
         VK_RETURN | VK_SPACE => {
@@ -796,9 +782,7 @@ unsafe fn on_key(hwnd: HWND, key: VIRTUAL_KEY) {
 
 fn current_row(hit: Option<Hit>) -> Option<usize> {
     match hit? {
-        Hit::Row(index) | Hit::Form(index) | Hit::Thickness(index) | Hit::Colour(index) => {
-            Some(index)
-        }
+        Hit::Row(index) | Hit::Radius(index) | Hit::Colour(index) => Some(index),
         _ => None,
     }
 }
@@ -852,8 +836,6 @@ unsafe fn tray_menu(hwnd: HWND) {
     let _ = AppendMenuW(menu, MF_STRING, CMD_SHOW, w!("Show LangCaret"));
     let _ = AppendMenuW(menu, MF_STRING, CMD_RESCAN, w!("Rescan languages"));
     let _ = AppendMenuW(menu, MF_SEPARATOR, 0, PCWSTR::null());
-    let _ = AppendMenuW(menu, MF_STRING, CMD_RESTORE, w!("Restore Windows caret"));
-    let _ = AppendMenuW(menu, MF_SEPARATOR, 0, PCWSTR::null());
     let _ = AppendMenuW(menu, MF_STRING, CMD_QUIT, w!("Quit"));
 
     let mut position = POINT::default();
@@ -880,14 +862,12 @@ unsafe fn on_command(hwnd: HWND, command: u16) {
             rescan(hwnd);
             paint::invalidate(hwnd);
         }
-        CMD_RESTORE => restore(hwnd),
         CMD_QUIT => quit(hwnd),
         _ => {}
     }
 }
 
 unsafe fn quit(hwnd: HWND) {
-    app::ctx().restore_defaults();
     remove_tray(hwnd);
     let _ = DestroyWindow(hwnd);
 }

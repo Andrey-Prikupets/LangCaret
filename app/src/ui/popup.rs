@@ -328,7 +328,7 @@ unsafe fn paint(hwnd: HWND, state: *mut State) {
                     area.right - area.left - scale(8, factor),
                     area.bottom - area.top - scale(8, factor),
                 );
-                if choice.selected {
+                let cell_bg = if choice.selected {
                     card(
                         hdc,
                         &inset,
@@ -336,9 +336,13 @@ unsafe fn paint(hwnd: HWND, state: *mut State) {
                         palette.accent_soft,
                         palette.accent,
                     );
+                    palette.accent_soft
                 } else if (*state).hover == Some(index) {
                     card(hdc, &inset, scale(8, factor), palette.hover, palette.border);
-                }
+                    palette.hover
+                } else {
+                    palette.card
+                };
 
                 let preview = rect(
                     inset.left + (inset.right - inset.left - scale(36, factor)) / 2,
@@ -348,7 +352,7 @@ unsafe fn paint(hwnd: HWND, state: *mut State) {
                 );
                 match &choice.preview {
                     Preview::Cursor(style) => {
-                        raster(hdc, &render(style), preview, theme::color_of(style));
+                        raster(hdc, &render(style), preview, theme::color_of(style), cell_bg);
                     }
                 }
 

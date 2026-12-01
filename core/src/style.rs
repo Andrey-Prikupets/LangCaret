@@ -1,96 +1,88 @@
 use serde::{Deserialize, Serialize};
 
-pub const MIN_THICKNESS: u8 = 1;
-pub const MAX_THICKNESS: u8 = 12;
-/// The three weights the GUI offers, thin to thick.
-pub const THICKNESS_STEPS: [u8; 3] = [2, 4, 6];
-pub const DEFAULT_COLOR: &str = "#101822";
+pub const DEFAULT_COLOR: &str = "#2F6FED";
 
-/// The short horizontal bars that make a stick read as a text cursor. The GUI
-/// offers these four forms and nothing else, so the shape is an enum rather
-/// than two independent flags.
+/// The three halo sizes offered by the GUI.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
-pub enum Caps {
+pub enum HaloRadius {
+    Small,
     #[default]
-    None,
-    Top,
-    Bottom,
-    Both,
+    Medium,
+    Large,
 }
 
-impl Caps {
-    pub const ALL: [Caps; 4] = [Caps::None, Caps::Top, Caps::Bottom, Caps::Both];
+impl HaloRadius {
+    pub const ALL: [HaloRadius; 3] = [HaloRadius::Small, HaloRadius::Medium, HaloRadius::Large];
 
-    pub fn top(self) -> bool {
-        matches!(self, Caps::Top | Caps::Both)
-    }
-
-    pub fn bottom(self) -> bool {
-        matches!(self, Caps::Bottom | Caps::Both)
+    pub fn short_label(self) -> &'static str {
+        match self {
+            HaloRadius::Small => "S",
+            HaloRadius::Medium => "M",
+            HaloRadius::Large => "L",
+        }
     }
 
     pub fn label(self) -> &'static str {
         match self {
-            Caps::None => "stick",
-            Caps::Top => "stick + top cap",
-            Caps::Bottom => "stick + bottom cap",
-            Caps::Both => "stick + both caps",
+            HaloRadius::Small => "Small",
+            HaloRadius::Medium => "Medium",
+            HaloRadius::Large => "Large",
+        }
+    }
+
+    /// Logical pixel radius for the caret halo overlay.
+    pub fn px(self) -> i32 {
+        match self {
+            HaloRadius::Small => 14,
+            HaloRadius::Medium => 22,
+            HaloRadius::Large => 32,
         }
     }
 }
 
-/// The three knobs the user asked for: stick thickness, stick colour and the
-/// caps above and below it.
+/// The two per-language settings: halo radius and colour.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase")]
+#[serde(rename_all = "camelCase", default)]
 pub struct CursorStyle {
-    pub thickness: u8,
+    pub radius: HaloRadius,
     pub color: String,
-    #[serde(default)]
-    pub caps: Caps,
 }
 
 impl Default for CursorStyle {
     fn default() -> Self {
         Self {
-            thickness: THICKNESS_STEPS[0],
+            radius: HaloRadius::Medium,
             color: DEFAULT_COLOR.to_string(),
-            caps: Caps::None,
         }
     }
 }
 
 impl CursorStyle {
-    pub fn new(thickness: u8, color: &str, caps: Caps) -> Self {
+    pub fn new(radius: HaloRadius, color: &str) -> Self {
         Self {
-            thickness,
+            radius,
             color: color.to_string(),
-            caps,
         }
     }
 
-    /// Clamps thickness and normalises the colour so persisted settings and the
-    /// renderer always agree on what will be installed.
     pub fn normalized(&self) -> Self {
         Self {
-            thickness: self.thickness.clamp(MIN_THICKNESS, MAX_THICKNESS),
+            radius: self.radius,
             color: if parse_color(&self.color).is_some() {
                 normalise_color(&self.color)
             } else {
                 DEFAULT_COLOR.to_string()
             },
-            caps: self.caps,
         }
     }
 
     pub fn is_valid(&self) -> bool {
-        (MIN_THICKNESS..=MAX_THICKNESS).contains(&self.thickness)
-            && parse_color(&self.color).is_some()
+        parse_color(&self.color).is_some()
     }
 
     pub fn rgb(&self) -> (u8, u8, u8) {
-        parse_color(&self.color).unwrap_or((16, 24, 34))
+        parse_color(&self.color).unwrap_or((0x2F, 0x6F, 0xED))
     }
 
     pub fn argb(&self) -> u32 {
@@ -100,10 +92,9 @@ impl CursorStyle {
 
     pub fn summary(&self) -> String {
         format!(
-            "{} px · {} · {}",
-            self.thickness,
+            "{} · {}",
+            self.radius.label(),
             normalise_color(&self.color),
-            self.caps.label()
         )
     }
 }
@@ -131,71 +122,45 @@ mod tests {
     use super::*;
 
     #[test]
-    fn thickness_is_clamped_into_range() {
-        assert_eq!(
-            CursorStyle::new(0, "#000000", Caps::None)
-                .normalized()
-                .thickness,
-            MIN_THICKNESS
-        );
-        assert_eq!(
-            CursorStyle::new(200, "#000000", Caps::None)
-                .normalized()
-                .thickness,
-            MAX_THICKNESS
-        );
-        assert_eq!(
-            CursorStyle::new(4, "#000000", Caps::None)
-                .normalized()
-                .thickness,
-            4
-        );
-    }
-
-    #[test]
     fn colours_are_normalised_and_invalid_ones_fall_back() {
         assert_eq!(normalise_color("2f6fed"), "#2F6FED");
         assert_eq!(normalise_color("#2f6fed"), "#2F6FED");
         assert_eq!(normalise_color("blue").as_str(), DEFAULT_COLOR);
-        assert!(CursorStyle::new(2, "nope", Caps::None)
+        assert!(CursorStyle::new(HaloRadius::Medium, "nope")
             .normalized()
             .is_valid());
-        assert!(!CursorStyle::new(2, "nope", Caps::None).is_valid());
+        assert!(!CursorStyle::new(HaloRadius::Medium, "nope").is_valid());
     }
 
     #[test]
     fn argb_packs_the_colour_opaque() {
         assert_eq!(
-            CursorStyle::new(2, "#2F6FED", Caps::None).argb(),
+            CursorStyle::new(HaloRadius::Small, "#2F6FED").argb(),
             0xFF2F_6FED
         );
     }
 
     #[test]
-    fn caps_report_which_edges_they_draw() {
-        assert!(!Caps::None.top() && !Caps::None.bottom());
-        assert!(Caps::Top.top() && !Caps::Top.bottom());
-        assert!(!Caps::Bottom.top() && Caps::Bottom.bottom());
-        assert!(Caps::Both.top() && Caps::Both.bottom());
-    }
-
-    #[test]
-    fn caps_survive_a_json_round_trip() {
-        let style = CursorStyle::new(4, "#2F6FED", Caps::Bottom);
+    fn radius_survives_a_json_round_trip_and_ignores_legacy_fields() {
+        let style = CursorStyle::new(HaloRadius::Large, "#2F6FED");
         let json = serde_json::to_string(&style).expect("serialises");
-        assert_eq!(
-            json,
-            r##"{"thickness":4,"color":"#2F6FED","caps":"bottom"}"##
-        );
+        assert_eq!(json, r##"{"radius":"large","color":"#2F6FED"}"##);
         let back: CursorStyle = serde_json::from_str(&json).expect("deserialises");
         assert_eq!(back, style);
+
+        let legacy = r##"{"thickness":4,"color":"#B45309","caps":"both"}"##;
+        let migrated: CursorStyle = serde_json::from_str(legacy).expect("migrates");
+        assert_eq!(
+            migrated,
+            CursorStyle::new(HaloRadius::Medium, "#B45309")
+        );
     }
 
     #[test]
     fn summary_reads_like_the_gui() {
         assert_eq!(
-            CursorStyle::new(4, "#2F6FED", Caps::Both).summary(),
-            "4 px · #2F6FED · stick + both caps"
+            CursorStyle::new(HaloRadius::Medium, "#2F6FED").summary(),
+            "Medium · #2F6FED"
         );
     }
 }

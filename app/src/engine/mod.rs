@@ -2,7 +2,7 @@
 mod windows;
 #[cfg(windows)]
 #[allow(unused_imports)]
-pub use windows::{active_language, enabled_languages, install, restore_defaults, supported};
+pub use windows::{active_language, enabled_languages, CaretTracker, IndicatorAnchor};
 
 // On other platforms the binary only reports that it is a Windows app, so the
 // engine stand-ins exist for parity rather than for use.

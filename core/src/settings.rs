@@ -182,7 +182,7 @@ pub fn save(config_dir: &Path, settings: &AppSettings) -> std::io::Result<()> {
 mod tests {
     use super::*;
     use crate::languages::detect_from_preload;
-    use crate::style::Caps;
+    use crate::style::HaloRadius;
     use tempfile::TempDir;
 
     fn detected(values: &[&str]) -> Vec<DetectedLanguage> {
@@ -196,8 +196,8 @@ mod tests {
         assert_eq!(report.added, 2);
         assert_eq!(settings.profiles.len(), 2);
         assert_eq!(settings.profiles[0].tag, "en-US");
-        assert_eq!(settings.profiles[0].style.thickness, 2);
-        assert_eq!(settings.profiles[1].style.color, "#2F6FED");
+        assert_eq!(settings.profiles[0].style.radius, HaloRadius::Medium);
+        assert_eq!(settings.profiles[1].style.color, "#0E7490");
         assert_eq!(settings.edited_count(), 0);
     }
 
@@ -205,7 +205,7 @@ mod tests {
     fn sync_keeps_user_edits_and_adds_new_languages() {
         let mut settings = AppSettings::default();
         settings.sync(&detected(&["00000409"]));
-        let custom = CursorStyle::new(9, "#B45309", Caps::Both);
+        let custom = CursorStyle::new(HaloRadius::Large, "#B45309");
         settings.set_style("en-US", &custom).unwrap();
         assert_eq!(settings.edited_count(), 1);
 
@@ -231,29 +231,26 @@ mod tests {
         let mut settings = AppSettings::default();
         settings.sync(&detected(&["00000409", "00000c0a"]));
         settings
-            .set_style("en-US", &CursorStyle::new(7, "#123456", Caps::Both))
+            .set_style("en-US", &CursorStyle::new(HaloRadius::Large, "#123456"))
             .unwrap();
         settings
-            .set_style("es-ES", &CursorStyle::new(1, "#654321", Caps::None))
+            .set_style("es-ES", &CursorStyle::new(HaloRadius::Small, "#654321"))
             .unwrap();
         assert_eq!(settings.edited_count(), 2);
         assert_eq!(settings.accept_all(), 2);
         assert_eq!(settings.edited_count(), 0);
         assert_eq!(settings.accept_all(), 0);
-        assert_eq!(settings.profiles[0].style.thickness, 2);
+        assert_eq!(settings.profiles[0].style.radius, HaloRadius::Medium);
     }
 
     #[test]
-    fn edits_are_clamped_and_unknown_tags_error() {
+    fn edits_are_normalised_and_unknown_tags_error() {
         let mut settings = AppSettings::default();
         settings.sync(&detected(&["00000409"]));
         settings
-            .set_style("en-US", &CursorStyle::new(99, "#0e7490", Caps::Both))
+            .set_style("en-US", &CursorStyle::new(HaloRadius::Small, "#0e7490"))
             .unwrap();
-        assert_eq!(
-            settings.profiles[0].style.thickness,
-            crate::style::MAX_THICKNESS
-        );
+        assert_eq!(settings.profiles[0].style.radius, HaloRadius::Small);
         assert_eq!(settings.profiles[0].style.color, "#0E7490");
         assert!(settings
             .set_style("xx-XX", &CursorStyle::default())
@@ -266,7 +263,7 @@ mod tests {
         let mut settings = AppSettings::default();
         settings.sync(&detected(&["00000409", "00000c0a"]));
         settings
-            .set_style("es-ES", &CursorStyle::new(3, "#000000", Caps::None))
+            .set_style("es-ES", &CursorStyle::new(HaloRadius::Small, "#000000"))
             .unwrap();
         settings.reset_style("es-ES").unwrap();
         assert!(!settings.profiles[1].is_edited());
@@ -288,7 +285,7 @@ mod tests {
         let mut settings = AppSettings::default();
         settings.sync(&detected(&["00000409", "00000c0a"]));
         settings
-            .set_style("en-US", &CursorStyle::new(5, "#9F1239", Caps::Top))
+            .set_style("en-US", &CursorStyle::new(HaloRadius::Large, "#9F1239"))
             .unwrap();
         settings.autostart = false;
         save(dir.path(), &settings).unwrap();
@@ -296,7 +293,7 @@ mod tests {
         let loaded = load(dir.path());
         assert_eq!(loaded, settings);
         let raw = fs::read_to_string(settings_path(dir.path())).unwrap();
-        assert!(raw.contains("\"thickness\": 5"));
+        assert!(raw.contains("\"radius\": \"large\""));
     }
 
     #[test]

@@ -5,30 +5,11 @@ use langcaret_core::{self, load, save, AppSettings, CursorStyle, LanguageProfile
 
 use crate::engine;
 
-/// What the caret currently is, for the language in focus. Restored is a
-/// deliberate state: the user handed the cursor back and it stays that way
-/// until the language or its style changes.
-#[derive(Clone, Debug)]
-enum Follow {
-    Installed { tag: String, style: CursorStyle },
-    Restored { tag: String, style: CursorStyle },
-}
-
-impl Follow {
-    fn is_current(&self, tag: &str, style: &CursorStyle) -> bool {
-        let (known_tag, known_style) = match self {
-            Follow::Installed { tag, style } | Follow::Restored { tag, style } => (tag, style),
-        };
-        known_tag == tag && known_style == style
-    }
-}
-
-/// Everything the window and the watcher thread share: the saved settings, the
-/// style Windows is currently carrying, and the last error worth showing.
+/// Everything the window and the watcher thread share: the saved settings and
+/// the last error worth showing.
 pub struct AppCtx {
     config_dir: PathBuf,
     settings: Mutex<AppSettings>,
-    follow: Mutex<Option<Follow>>,
     error: Mutex<Option<String>>,
 }
 
@@ -73,7 +54,6 @@ impl AppCtx {
         settings.autostart = crate::autostart::is_enabled();
 
         let ctx = Arc::new(Self {
-            follow: Mutex::new(None),
             config_dir: dir,
             error: Mutex::new(None),
             settings: Mutex::new(settings),
@@ -141,12 +121,9 @@ impl AppCtx {
     }
 
     pub fn set_style(&self, tag: &str, style: &CursorStyle) -> Result<(), String> {
-        {
-            let mut settings = self.settings();
-            settings.set_style(tag, style)?;
-            save(&self.config_dir, &settings).map_err(|error| error.to_string())?;
-        }
-        self.refresh_active();
+        let mut settings = self.settings();
+        settings.set_style(tag, style)?;
+        save(&self.config_dir, &settings).map_err(|error| error.to_string())?;
         Ok(())
     }
 
@@ -157,79 +134,31 @@ impl AppCtx {
         Ok(())
     }
 
-    /// Reads the layout of the focused window and installs that language's
-    /// cursor when either the language or its style changed since last time.
-    /// Returns true when the window should repaint (the marked row moved).
-    pub fn refresh_active(&self) -> bool {
+    /// Reads the layout of the focused control/window and returns `(moved, active_profile)`.
+    pub fn refresh_active(&self) -> (bool, Option<(String, CursorStyle)>) {
         let Some(tag) = engine::active_language() else {
-            return false;
+            return (false, None);
         };
 
-        let style = {
+        let (moved, style) = {
             let mut settings = self.settings();
             let moved = settings.active_tag.as_deref() != Some(tag.as_str());
             if moved {
                 settings.active_tag = Some(tag.clone());
-            }
-            let style = settings.style_for(&tag);
-            if moved {
                 let _ = save(&self.config_dir, &settings);
             }
-            style
+            let style = settings.style_for(&tag);
+            (moved, style)
         };
 
-        let Some(style) = style else {
-            return false;
-        };
-
-        {
-            let follow = self.follow.lock().unwrap_or_else(|e| e.into_inner());
-            if follow
-                .as_ref()
-                .is_some_and(|state| state.is_current(&tag, &style))
-            {
-                return false;
-            }
-        }
-
-        let state = match engine::install(&style) {
-            Ok(()) => {
-                self.set_error(None);
-                Follow::Installed { tag, style }
-            }
-            Err(error) => {
-                // Remembered either way, so a failure does not retry ten times
-                // a second; the next change tries again.
-                self.set_error(Some(error));
-                Follow::Restored { tag, style }
-            }
-        };
-        *self.follow.lock().unwrap_or_else(|e| e.into_inner()) = Some(state);
-        true
+        (moved, style.map(|s| (tag, s)))
     }
 
-    /// Hands the caret width and indicator settings back. The watcher leaves
-    /// them alone until the language changes or a style is edited again.
-    pub fn restore_defaults(&self) {
-        if let Err(error) = engine::restore_defaults() {
-            self.set_error(Some(error));
-        }
-        let current = {
-            let settings = self.settings();
-            settings
-                .active_tag
-                .as_ref()
-                .and_then(|tag| settings.style_for(tag).map(|style| (tag.clone(), style)))
-        };
-        let state = current.map(|(tag, style)| Follow::Restored { tag, style });
-        *self.follow.lock().unwrap_or_else(|e| e.into_inner()) = state;
-    }
-
-    /// Startup pass: list the layouts, then colour the caret of the one in use.
+    /// Startup pass: list the enabled layouts and detect the active one.
     pub fn start(&self) {
         if let Err(error) = self.sync() {
             self.set_error(Some(error));
         }
-        self.refresh_active();
+        let _ = self.refresh_active();
     }
 }

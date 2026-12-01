@@ -7,7 +7,9 @@ use windows::Win32::Foundation::{FreeLibrary, COLORREF, HWND, POINT, RECT, SIZE}
 use windows::Win32::Graphics::Gdi::{
     CreateFontW, CreatePen, CreateSolidBrush, DeleteObject, DrawTextW, FillRect, GetDC,
     GetStockObject, GetTextExtentPoint32W, Polygon, ReleaseDC, RoundRect, SelectObject, SetBkMode,
-    SetTextColor, DRAW_TEXT_FORMAT, HDC, HFONT, HGDIOBJ, NULL_BRUSH, PS_SOLID, TRANSPARENT,
+    SetStretchBltMode, SetTextColor, StretchDIBits, BITMAPINFO, BITMAPINFOHEADER, BI_RGB,
+    DIB_RGB_COLORS, DRAW_TEXT_FORMAT, HALFTONE, HDC, HFONT, HGDIOBJ, NULL_BRUSH, PS_SOLID, SRCCOPY,
+    TRANSPARENT,
 };
 use windows::Win32::System::LibraryLoader::{GetProcAddress, LoadLibraryW};
 use winreg::enums::{HKEY_CURRENT_USER, KEY_READ};
@@ -325,36 +327,66 @@ pub unsafe fn star(hdc: HDC, centre_x: i32, centre_y: i32, radius: i32, colour: 
     let _ = DeleteObject(HGDIOBJ(brush.0));
 }
 
-/// Draws the 32 px cursor bitmap at any size, one horizontal run of solid
-/// pixels at a time, so the stick keeps its edges instead of going blurry.
-pub unsafe fn raster(hdc: HDC, image: &Raster, area: RECT, colour: COLORREF) {
+/// Draws the soft-edged halo raster alpha-blended onto `bg_colour`.
+pub unsafe fn raster(
+    hdc: HDC,
+    image: &Raster,
+    area: RECT,
+    colour: COLORREF,
+    bg_colour: COLORREF,
+) {
     let width = area.right - area.left;
     let height = area.bottom - area.top;
-    if width <= 0 || height <= 0 {
+    if width <= 0 || height <= 0 || image.width == 0 || image.height == 0 {
         return;
     }
-    let scale_x = width as f64 / image.width as f64;
-    let scale_y = height as f64 / image.height as f64;
+    let fr = channel_r(colour) as u32;
+    let fg = channel_g(colour) as u32;
+    let fb = channel_b(colour) as u32;
+    let br = channel_r(bg_colour) as u32;
+    let bg = channel_g(bg_colour) as u32;
+    let bb = channel_b(bg_colour) as u32;
+
+    let mut bgra = Vec::with_capacity((image.width * image.height) as usize);
     for y in 0..image.height {
-        let mut x = 0;
-        while x < image.width {
-            if image.alpha(x, y) == 0 {
-                x += 1;
-                continue;
-            }
-            let start = x;
-            while x < image.width && image.alpha(x, y) > 0 {
-                x += 1;
-            }
-            let band = RECT {
-                left: area.left + (start as f64 * scale_x) as i32,
-                right: area.left + (x as f64 * scale_x).ceil() as i32,
-                top: area.top + (y as f64 * scale_y) as i32,
-                bottom: area.top + ((y + 1) as f64 * scale_y).ceil() as i32,
-            };
-            fill(hdc, &band, colour);
+        for x in 0..image.width {
+            let a = image.alpha(x, y) as u32;
+            let inv = 255 - a;
+            let r = (fr * a + br * inv) / 255;
+            let g = (fg * a + bg * inv) / 255;
+            let b = (fb * a + bb * inv) / 255;
+            bgra.push((r << 16) | (g << 8) | b);
         }
     }
+
+    let bmi = BITMAPINFO {
+        bmiHeader: BITMAPINFOHEADER {
+            biSize: std::mem::size_of::<BITMAPINFOHEADER>() as u32,
+            biWidth: image.width as i32,
+            biHeight: -(image.height as i32),
+            biPlanes: 1,
+            biBitCount: 32,
+            biCompression: BI_RGB.0,
+            ..Default::default()
+        },
+        ..Default::default()
+    };
+    let _ = SetStretchBltMode(hdc, HALFTONE);
+    let _ = StretchDIBits(
+        hdc,
+        area.left,
+        area.top,
+        width,
+        height,
+        0,
+        0,
+        image.width as i32,
+        image.height as i32,
+        Some(bgra.as_ptr() as *const c_void),
+        &bmi,
+        DIB_RGB_COLORS,
+        SRCCOPY,
+    );
 }
 
 pub struct Fonts {
