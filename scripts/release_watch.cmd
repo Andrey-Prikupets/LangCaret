@@ -24,6 +24,21 @@ if not "%ERRORLEVEL%"=="0" (
 
 pushd "%REPO_DIR%"
 
+:: Use token from .git\credentials (if present) or repo owner's gh token locally
+for /f "usebackq tokens=*" %%o in (`powershell -NoProfile -Command "$u = (git remote get-url origin); if ($u -match 'github\.com[:/]([^/]+)/') { $matches[1] }" 2^>nul`) do (
+    set "REPO_OWNER=%%o"
+)
+if exist "%REPO_DIR%\.git\credentials" (
+    for /f "usebackq tokens=*" %%k in (`powershell -NoProfile -Command "$c = Get-Content '%REPO_DIR%\.git\credentials' -ErrorAction SilentlyContinue; foreach ($l in $c) { if ($l -match 'https://[^:]+:([^@]+)@github\.com') { $matches[1]; break } }" 2^>nul`) do (
+        set "GH_TOKEN=%%k"
+    )
+)
+if not defined GH_TOKEN if defined REPO_OWNER (
+    for /f "usebackq tokens=*" %%k in (`gh auth token --user "!REPO_OWNER!" 2^>nul`) do (
+        set "GH_TOKEN=%%k"
+    )
+)
+
 set "TAG=%~1"
 if "%TAG%"=="" (
     for /f "usebackq tokens=*" %%t in (`git tag -l "v*" --sort=-v:refname 2^>nul`) do (
