@@ -3,9 +3,9 @@ use windows::Win32::Foundation::{HWND, POINT, RECT};
 use windows::Win32::Graphics::Gdi::{
     BeginPaint, BitBlt, CreateCompatibleBitmap, CreateCompatibleDC, CreatePen, CreateSolidBrush,
     DeleteDC, DeleteObject, Ellipse, EndPaint, GetStockObject, IntersectClipRect, InvalidateRect,
-    LineTo, MoveToEx, RestoreDC, SaveDC, SelectObject, DT_END_ELLIPSIS, DT_LEFT, DT_NOPREFIX,
-    DT_RIGHT, DT_SINGLELINE, DT_VCENTER, HDC, HGDIOBJ, NULL_BRUSH, PAINTSTRUCT, PS_DOT, PS_SOLID,
-    SRCCOPY,
+    LineTo, MoveToEx, RestoreDC, SaveDC, SelectObject, DT_CENTER, DT_END_ELLIPSIS, DT_LEFT,
+    DT_NOPREFIX, DT_RIGHT, DT_SINGLELINE, DT_VCENTER, HDC, HGDIOBJ, NULL_BRUSH, PAINTSTRUCT,
+    PS_DOT, PS_SOLID, SRCCOPY,
 };
 use windows::Win32::UI::WindowsAndMessaging::GetClientRect;
 
@@ -81,6 +81,16 @@ unsafe fn draw(hdc: HDC, client: &RECT, hover: Hit, focus: Option<Hit>) {
 
     let palette = theme::current();
     fill(hdc, client, palette.bg);
+
+    draw_info_icon(
+        hdc,
+        &layout.info,
+        hover == Hit::Info,
+        focus == Some(Hit::Info),
+        fonts,
+        &palette,
+        factor,
+    );
 
     if profiles.is_empty() {
         text(
@@ -356,6 +366,48 @@ unsafe fn draw_radius_icon(
     SelectObject(hdc, old_brush);
     let _ = DeleteObject(HGDIOBJ(inner_pen.0));
     let _ = DeleteObject(HGDIOBJ(fill_brush.0));
+}
+
+unsafe fn draw_info_icon(
+    hdc: HDC,
+    area: &RECT,
+    hovered: bool,
+    focused: bool,
+    fonts: &Fonts,
+    palette: &Palette,
+    factor: f32,
+) {
+    let fill_colour = if hovered { palette.hover } else { palette.card };
+    let edge = if focused {
+        palette.accent
+    } else if hovered {
+        palette.border_strong
+    } else {
+        palette.border
+    };
+    let brush = CreateSolidBrush(fill_colour);
+    let pen = CreatePen(PS_SOLID, if focused { 2 } else { 1 }, edge);
+    let old_brush = SelectObject(hdc, HGDIOBJ(brush.0));
+    let old_pen = SelectObject(hdc, HGDIOBJ(pen.0));
+    let _ = Ellipse(hdc, area.left, area.top, area.right, area.bottom);
+    SelectObject(hdc, old_pen);
+    SelectObject(hdc, old_brush);
+    let _ = DeleteObject(HGDIOBJ(pen.0));
+    let _ = DeleteObject(HGDIOBJ(brush.0));
+
+    let _ = factor;
+    text(
+        hdc,
+        "i",
+        *area,
+        fonts.strong,
+        if hovered || focused {
+            palette.ink
+        } else {
+            palette.muted
+        },
+        DT_CENTER | DT_SINGLELINE | DT_VCENTER | DT_NOPREFIX,
+    );
 }
 
 unsafe fn slot(

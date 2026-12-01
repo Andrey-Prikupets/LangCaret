@@ -73,18 +73,26 @@ pub fn active_language() -> Option<String> {
             cbSize: size_of::<GUITHREADINFO>() as u32,
             ..Default::default()
         };
-        let target = if GetGUIThreadInfo(0, &mut gui).is_ok() && !gui.hwndFocus.0.is_null() {
-            gui.hwndFocus
-        } else {
-            GetForegroundWindow()
-        };
-        if target.0.is_null() {
-            return None;
+        let has_gui = GetGUIThreadInfo(0, &mut gui).is_ok();
+        let candidates = [
+            if has_gui { gui.hwndCaret } else { HWND::default() },
+            if has_gui { gui.hwndFocus } else { HWND::default() },
+            GetForegroundWindow(),
+        ];
+        for target in candidates {
+            if target.0.is_null() {
+                continue;
+            }
+            let thread = GetWindowThreadProcessId(target, None);
+            let layout = GetKeyboardLayout(thread);
+            let langid = (layout.0 as usize as u32) & 0xFFFF;
+            if langid != 0 {
+                if let Some(language) = langcaret_core::describe_layout(&format!("{langid:08x}")) {
+                    return Some(language.tag);
+                }
+            }
         }
-        let thread = GetWindowThreadProcessId(target, None);
-        let layout = GetKeyboardLayout(thread);
-        let langid = (layout.0 as usize as u32) & 0xFFFF;
-        langcaret_core::describe_layout(&format!("{langid:08x}")).map(|language| language.tag)
+        None
     }
 }
 
@@ -139,10 +147,12 @@ impl CaretTracker {
             let mut active = windows::Win32::Foundation::BOOL(0);
             if let Ok(range) = pattern2.GetCaretRange(&mut active) {
                 if let Some([left, top, width, height]) = first_bounding_rect(&range) {
-                    return Some((
-                        (left + width / 2.0).round() as i32,
-                        (top + height / 2.0).round() as i32,
-                    ));
+                    if is_caret_rect(left, top, width, height) {
+                        return Some((
+                            (left + width / 2.0).round() as i32,
+                            (top + height / 2.0).round() as i32,
+                        ));
+                    }
                 }
             }
         }
@@ -151,11 +161,13 @@ impl CaretTracker {
             if let Ok(selection) = pattern.GetSelection() {
                 if selection.Length().unwrap_or(0) > 0 {
                     if let Ok(range) = selection.GetElement(0) {
-                        if let Some([left, top, _width, height]) = first_bounding_rect(&range) {
-                            return Some((
-                                left.round() as i32,
-                                (top + height / 2.0).round() as i32,
-                            ));
+                        if let Some([left, top, width, height]) = first_bounding_rect(&range) {
+                            if is_caret_rect(left, top, width, height) {
+                                return Some((
+                                    (left + width / 2.0).round() as i32,
+                                    (top + height / 2.0).round() as i32,
+                                ));
+                            }
                         }
                     }
                 }
@@ -164,6 +176,14 @@ impl CaretTracker {
 
         None
     }
+}
+
+fn is_caret_rect(left: f64, top: f64, width: f64, height: f64) -> bool {
+    width >= 0.0
+        && width <= 8.0
+        && height > 0.0
+        && height <= 200.0
+        && (left != 0.0 || top != 0.0)
 }
 
 unsafe fn win32_caret() -> Option<(i32, i32)> {

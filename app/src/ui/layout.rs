@@ -6,6 +6,7 @@ use super::theme::{self, contains, rect, scale, Fonts};
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum Hit {
     None,
+    Info,
     Row(usize),
     Enable(usize),
     Radius(usize),
@@ -48,6 +49,7 @@ pub struct Metrics {
 
 pub struct Layout {
     pub metrics: Metrics,
+    pub info: RECT,
     pub list: RECT,
     pub rows: Vec<RowView>,
     pub error: Option<RECT>,
@@ -58,7 +60,7 @@ pub struct Layout {
 }
 
 const PAD: i32 = 20;
-const HEADER: i32 = 16;
+const HEADER: i32 = 36;
 const FOOTER: i32 = 54;
 const ERROR: i32 = 34;
 const ROW: i32 = 60;
@@ -320,8 +322,17 @@ pub fn compute(
         bottom: client.bottom - scale(6, factor),
     };
 
+    let info_size = scale(22, factor);
+    let info = rect(
+        client.right - pad - info_size,
+        scale(8, factor),
+        info_size,
+        info_size,
+    );
+
     Layout {
         metrics,
+        info,
         list,
         rows,
         error: error_area,
@@ -338,7 +349,7 @@ pub fn compute(
 }
 
 pub fn tab_order(layout: &Layout) -> Vec<Hit> {
-    let mut order = Vec::new();
+    let mut order = vec![Hit::Info];
     for row in &layout.rows {
         order.push(Hit::Enable(row.index));
         order.push(Hit::Radius(row.index));
@@ -349,6 +360,9 @@ pub fn tab_order(layout: &Layout) -> Vec<Hit> {
 }
 
 pub fn hit(layout: &Layout, x: i32, y: i32) -> Hit {
+    if contains(&layout.info, x, y) {
+        return Hit::Info;
+    }
     if contains(&layout.start_box, x, y) || contains(&layout.start_label, x, y) {
         return Hit::Start;
     }
@@ -374,6 +388,7 @@ pub fn hit(layout: &Layout, x: i32, y: i32) -> Hit {
 
 pub fn anchor(layout: &Layout, hit: Hit) -> Option<RECT> {
     match hit {
+        Hit::Info => Some(layout.info),
         Hit::Enable(index) => layout.rows.get(index).map(|row| row.enable_box),
         Hit::Radius(index) => layout.rows.get(index).map(|row| row.radius),
         Hit::Colour(index) => layout.rows.get(index).map(|row| row.colour),

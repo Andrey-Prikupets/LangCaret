@@ -434,7 +434,10 @@ unsafe extern "system" fn wndproc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) 
             if changed {
                 tooltip::hide();
                 let _ = KillTimer(hwnd, TOOLTIP_TIMER);
-                if matches!(hit, Hit::Enable(_) | Hit::Radius(_)) {
+                if matches!(
+                    hit,
+                    Hit::Info | Hit::Enable(_) | Hit::Radius(_) | Hit::Colour(_)
+                ) {
                     let _ = SetTimer(hwnd, TOOLTIP_TIMER, 350, None);
                 }
             }
@@ -463,12 +466,14 @@ unsafe extern "system" fn wndproc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) 
                 let hover = state().hover;
                 if let Some(anchor) = anchor_of(hwnd, hover) {
                     match hover {
+                        Hit::Info => tooltip::show(anchor, "Compatibility"),
                         Hit::Enable(_) => tooltip::show(anchor, "Enable"),
                         Hit::Radius(index) => {
                             if let Some(profile) = app::ctx().profiles().get(index) {
                                 tooltip::show(anchor, profile.style.radius.label());
                             }
                         }
+                        Hit::Colour(_) => tooltip::show(anchor, "Color"),
                         _ => {}
                     }
                 }
@@ -664,18 +669,28 @@ unsafe fn remove_tray(hwnd: HWND) {
 fn is_button(hit: Hit) -> bool {
     matches!(
         hit,
-        Hit::Enable(_) | Hit::Radius(_) | Hit::Colour(_) | Hit::Start
+        Hit::Info | Hit::Enable(_) | Hit::Radius(_) | Hit::Colour(_) | Hit::Start
     )
 }
 
 unsafe fn activate(hwnd: HWND, hit: Hit) {
     match hit {
+        Hit::Info => show_compatibility(hwnd),
         Hit::Enable(index) => toggle_enable(hwnd, index),
         Hit::Radius(index) => open_radius(hwnd, index),
         Hit::Colour(index) => open_colour(hwnd, index),
         Hit::Start => toggle_autostart(hwnd),
         Hit::Row(_) | Hit::None => {}
     }
+}
+
+unsafe fn show_compatibility(hwnd: HWND) {
+    MessageBoxW(
+        hwnd,
+        w!("Some apps and Windows facilities do not expose the text caret position. In those cases, LangCaret shows a title-bar pill instead of the caret halo.\n\nProtected system overlays (such as the Windows Search bar) block third-party overlays, so neither the halo nor the pill can be shown there."),
+        w!("Compatibility"),
+        MB_OK | MB_ICONINFORMATION,
+    );
 }
 
 unsafe fn toggle_enable(hwnd: HWND, index: usize) {
