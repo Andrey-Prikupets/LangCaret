@@ -84,8 +84,16 @@ pub fn measure(
     let button_gap = scale(BUTTON_GAP, factor);
     let list_top = scale(HEADER, factor);
 
-    let (name_h, sub_h, mono_h, code_width, max_text_w, start_label_width, copyright_width) =
-        if let Some(fonts) = fonts {
+    let (
+        name_h,
+        sub_h,
+        mono_h,
+        code_width,
+        max_text_w,
+        start_label_width,
+        pill_label_width,
+        copyright_width,
+    ) = if let Some(fonts) = fonts {
             unsafe {
                 let (_, name_h) = theme::measure_text("Ag", fonts.strong);
                 let (_, sub_h) = theme::measure_text("Ag", fonts.small);
@@ -144,26 +152,6 @@ pub fn measure(
                 scale(165, factor),
             )
         };
-
-    let (
-        name_h,
-        sub_h,
-        mono_h,
-        code_width,
-        max_text_w,
-        start_label_width,
-        pill_label_width,
-        copyright_width,
-    ) = (
-        name_h,
-        sub_h,
-        mono_h,
-        code_width,
-        max_text_w,
-        start_label_width,
-        pill_label_width,
-        copyright_width,
-    );
 
     let has_sub = profiles.iter().any(|p| p.english_name != p.native_name);
     let row_height = if has_sub {

@@ -4,8 +4,7 @@ use windows::Win32::Graphics::Gdi::{
     BeginPaint, BitBlt, CreateCompatibleBitmap, CreateCompatibleDC, CreatePen, CreateSolidBrush,
     DeleteDC, DeleteObject, Ellipse, EndPaint, GetStockObject, IntersectClipRect, InvalidateRect,
     LineTo, MoveToEx, RestoreDC, SaveDC, SelectObject, DT_CENTER, DT_END_ELLIPSIS, DT_LEFT,
-    DT_NOPREFIX, DT_RIGHT, DT_SINGLELINE, DT_VCENTER, HDC, HGDIOBJ, NULL_BRUSH, PAINTSTRUCT,
-    PS_DOT, PS_SOLID, SRCCOPY,
+    DT_NOPREFIX, DT_SINGLELINE, DT_VCENTER, HDC, HGDIOBJ, NULL_BRUSH, PAINTSTRUCT, PS_DOT, PS_SOLID, SRCCOPY,
 };
 use windows::Win32::UI::WindowsAndMessaging::GetClientRect;
 
